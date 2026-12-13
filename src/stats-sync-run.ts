@@ -1,6 +1,6 @@
-/** Shared Last.fm → stats PlayRecord sync runner (manual + scheduled). */
+/** Shared recent-tracks → stats PlayRecord sync runner (manual + scheduled). */
 
-import { getScrobbler, refreshScrobbler } from "./engine";
+import { refreshScrobbler } from "./engine";
 import { lovedScheduler } from "./loved-schedule";
 import {
   formatStatsSyncSummary,
@@ -21,8 +21,18 @@ import {
   loadStatsSyncState,
   markSessionInvalid,
   saveStatsSyncState,
+  type AccountId,
   type StatsSyncStored,
 } from "./store";
+import {
+  normalizeStatsPreferredAccount,
+  normalizeStatsSourceMode,
+  shouldAdvanceStatsFallback,
+  statsAccountOrder,
+} from "./accounts";
+import { isLastFmProRequiredError } from "./writeback";
+import { friendlyListenBrainzError } from "./scrobbler/listenbrainz";
+import { getListenBrainzClient, getLastFmClient, refreshAccountClients } from "./submit";
 
 export type StatsSyncSource = "manual" | "scheduled";
 
@@ -62,7 +72,11 @@ export type StatsSyncRunResult = StatsSyncRunOk | StatsSyncRunFail | StatsSyncRu
 
 
 
-function toStored(result: StatsSyncResult, hardCap: number): StatsSyncStored {
+function toStored(
+  result: StatsSyncResult,
+  hardCap: number,
+  extra?: Partial<Pick<StatsSyncStored, "accountId" | "watermarksByAccount">>
+): StatsSyncStored {
   const base: StatsSyncStored = {
     ts: result.ts,
     ok: result.ok,
@@ -81,133 +95,261 @@ function toStored(result: StatsSyncResult, hardCap: number): StatsSyncStored {
   else if (result.ok && result.unmatchedSamples?.length) {
     base.unmatchedSamples = result.unmatchedSamples;
   }
+  if (extra?.accountId) base.accountId = extra.accountId;
+  if (extra?.watermarksByAccount) base.watermarksByAccount = extra.watermarksByAccount;
   return base;
+}
+
+function watermarkForAccount(
+  prev: StatsSyncStored | null,
+  account: AccountId,
+  fullMode: boolean
+): number {
+  if (fullMode) return 0;
+  const by = prev?.watermarksByAccount?.[account];
+  if (typeof by === "number" && Number.isFinite(by)) return Math.max(0, Math.floor(by));
+  if (prev?.accountId === account) return prev.watermarkUts || 0;
+  if (!prev?.accountId && account === "lastfm") return prev?.watermarkUts || 0;
+  return 0;
 }
 
 async function executeStatsSync(
   source: StatsSyncSource,
   opts?: StatsSyncRunOptions
 ): Promise<StatsSyncRunOk | StatsSyncRunFail> {
+  await refreshAccountClients();
   await refreshScrobbler();
   const settings = await loadSettings();
   const prev = await loadStatsSyncState();
   const mode: StatsSyncMode = opts?.mode === "full" ? "full" : "incremental";
-  // Scheduled ticks must stay incremental (never inherit a stale full intent).
-  const effectiveMode: StatsSyncMode =
-    source === "scheduled" ? "incremental" : mode;
+  const effectiveMode: StatsSyncMode = source === "scheduled" ? "incremental" : mode;
   const hardCap =
     effectiveMode === "full"
       ? STATS_SYNC_FULL_HARD_CAP
       : normalizeHardCap(settings.statsSyncHardCap);
-  // Full backfill ignores watermark once; near-window + import exact-dedupe still prevent doubles.
-  const watermarkUts =
-    effectiveMode === "full" ? 0 : prev?.watermarkUts || 0;
-  const client = getScrobbler();
+  const statsMode = normalizeStatsSourceMode(settings.statsSourceMode);
+  const preferred = normalizeStatsPreferredAccount(settings.statsPreferredAccount);
+  const order = statsAccountOrder({ mode: statsMode, preferred });
 
-  if (!client || !(await client.isReady()) || !settings.username) {
-    const reason = !settings.username
-      ? "尚未连接账号（缺少用户名）"
-      : "尚未连接账号：需要应用凭证 + 已连接的账号";
-    const fail = toStored(
-      {
+  // Preferred disconnected while saved as sole source → tell user to pick again.
+  if (statsMode === "single" && preferred === "listenbrainz") {
+    const lb = getListenBrainzClient();
+    if (!lb || !(await lb.isReady())) {
+      const reason = "原先选的来源已断开，请另选";
+      const fail = toStored(
+        {
+          ok: false,
+          ts: Date.now(),
+          fetched: 0,
+          matched: 0,
+          imported: 0,
+          skippedNear: 0,
+          skippedExact: 0,
+          unmatched: 0,
+          watermarkUts: prev?.watermarkUts || 0,
+          nearWindowStrategy: NEAR_WINDOW_STRATEGY,
+          reason,
+        },
+        hardCap,
+        {
+          accountId: preferred,
+          watermarksByAccount: prev?.watermarksByAccount,
+        }
+      );
+      await saveStatsSyncState(fail);
+      await appendScrobbleRecord({
+        title: "播放统计同步",
+        artist: "stats",
         ok: false,
-        ts: Date.now(),
-        fetched: 0,
-        matched: 0,
-        imported: 0,
-        skippedNear: 0,
-        skippedExact: 0,
-        unmatched: 0,
-        watermarkUts: prev?.watermarkUts || 0,
-        nearWindowStrategy: NEAR_WINDOW_STRATEGY,
         reason,
-      },
-      hardCap
-    );
-    await saveStatsSyncState(fail);
-    await appendScrobbleRecord({
-      title: "播放统计同步",
-      artist: "lastfm→stats",
-      ok: false,
-      reason,
-      path: "stats_sync",
-      source,
-    });
-    return {
-      ok: false,
-      error: reason,
-      last: fail,
-      summary: formatStatsSyncSummary(fail as StatsSyncResult),
-      source,
-      httpStatus: 400,
-    };
-  }
-
-  const result = await syncRecentToStats({
-    scrobbler: client,
-    username: settings.username,
-    songsApi: songloft.songs,
-    hardCap,
-    watermarkUts,
-  });
-
-  if (!result.ok) {
-    if (isInvalidSessionError(result.reason)) {
-      await markSessionInvalid();
-      await refreshScrobbler();
+        path: "stats_sync",
+        source,
+      });
+      return {
+        ok: false,
+        error: reason,
+        last: fail,
+        summary: formatStatsSyncSummary(fail as StatsSyncResult),
+        source,
+        httpStatus: 400,
+      };
     }
-    const reason = friendlyLastFmError(result.reason);
-    const failResult = {
-      ...result,
-      reason,
-      watermarkUts: resolvePersistWatermark(prev?.watermarkUts, result.watermarkUts),
-    };
-    const stored = await saveStatsSyncState(toStored(failResult, hardCap));
+  }
+
+  let lastFailReason = "";
+  let lastFailAccount: AccountId = preferred;
+  let lastFailResult: StatsSyncResult | null = null;
+
+  for (let i = 0; i < order.length; i++) {
+    const account = order[i];
+    const watermarkUts = watermarkForAccount(prev, account, effectiveMode === "full");
+
+    if (account === "lastfm") {
+      const client = getLastFmClient();
+      if (!client || !(await client.isReady()) || !settings.username) {
+        lastFailReason = !settings.username
+          ? "尚未连接账号（缺少用户名）"
+          : "Last.fm 未配置";
+        lastFailAccount = account;
+        if (
+          shouldAdvanceStatsFallback({ mode: statsMode, reason: lastFailReason, account }) &&
+          i < order.length - 1
+        ) {
+          continue;
+        }
+        break;
+      }
+      const result = await syncRecentToStats({
+        scrobbler: client,
+        username: settings.username,
+        songsApi: songloft.songs,
+        hardCap,
+        watermarkUts,
+        accountId: "lastfm",
+      });
+      if (!result.ok) {
+        if (isInvalidSessionError(result.reason)) {
+          await markSessionInvalid();
+          await refreshScrobbler();
+        }
+        const reason = isLastFmProRequiredError(result.reason)
+          ? friendlyLastFmError(result.reason)
+          : friendlyLastFmError(result.reason);
+        lastFailReason = reason;
+        lastFailAccount = account;
+        lastFailResult = { ...result, reason };
+        if (
+          shouldAdvanceStatsFallback({ mode: statsMode, reason, account }) &&
+          i < order.length - 1
+        ) {
+          continue;
+        }
+        break;
+      }
+      const maps = { ...(prev?.watermarksByAccount || {}) };
+      const nextWm = resolvePersistWatermark(watermarkUts, result.watermarkUts);
+      maps.lastfm = resolvePersistWatermark(maps.lastfm, nextWm);
+      const okResult = { ...result, watermarkUts: nextWm };
+      const stored = await saveStatsSyncState(
+        toStored(okResult, hardCap, { accountId: "lastfm", watermarksByAccount: maps })
+      );
+      const summary = formatStatsSyncSummary(stored as StatsSyncResult);
+      await appendScrobbleRecord({
+        title: "播放统计同步",
+        artist: "lastfm→stats",
+        ok: true,
+        reason: summary,
+        path: "stats_sync",
+        source,
+      });
+      await appendLog(
+        "info",
+        `stats sync ok (${source}/${effectiveMode}/lastfm): fetched=${result.fetched} matched=${result.matched} imported=${result.imported}`
+      );
+      return { ok: true, last: stored, summary, source };
+    }
+
+    // listenbrainz
+    const lb = getListenBrainzClient();
+    if (!lb || !(await lb.isReady()) || !settings.listenbrainzUsername) {
+      lastFailReason = "ListenBrainz 未配置";
+      lastFailAccount = account;
+      if (
+        shouldAdvanceStatsFallback({ mode: statsMode, reason: lastFailReason, account }) &&
+        i < order.length - 1
+      ) {
+        continue;
+      }
+      break;
+    }
+    const result = await syncRecentToStats({
+      scrobbler: lb,
+      username: settings.listenbrainzUsername,
+      songsApi: songloft.songs,
+      hardCap,
+      watermarkUts,
+      accountId: "listenbrainz",
+    });
+    if (!result.ok) {
+      const reason = friendlyListenBrainzError(result.reason);
+      lastFailReason = reason;
+      lastFailAccount = account;
+      lastFailResult = { ...result, reason };
+      if (
+        shouldAdvanceStatsFallback({ mode: statsMode, reason, account }) &&
+        i < order.length - 1
+      ) {
+        continue;
+      }
+      break;
+    }
+    const maps = { ...(prev?.watermarksByAccount || {}) };
+    const nextWm = resolvePersistWatermark(watermarkUts, result.watermarkUts);
+    maps.listenbrainz = resolvePersistWatermark(maps.listenbrainz, nextWm);
+    const okResult = { ...result, watermarkUts: nextWm };
+    const stored = await saveStatsSyncState(
+      toStored(okResult, hardCap, { accountId: "listenbrainz", watermarksByAccount: maps })
+    );
+    const summary = formatStatsSyncSummary(stored as StatsSyncResult);
     await appendScrobbleRecord({
       title: "播放统计同步",
-      artist: "lastfm→stats",
-      ok: false,
-      reason,
+      artist: "listenbrainz→stats",
+      ok: true,
+      reason: summary,
       path: "stats_sync",
       source,
     });
-    await appendLog("error", `stats sync failed (${source}): ${reason}`);
-    return {
-      ok: false,
-      error: reason,
-      last: stored,
-      summary: formatStatsSyncSummary(stored as StatsSyncResult),
-      source,
-      httpStatus: /未安装|未启用|请先安装/.test(reason) ? 503 : 400,
-    };
+    await appendLog(
+      "info",
+      `stats sync ok (${source}/${effectiveMode}/listenbrainz): fetched=${result.fetched} matched=${result.matched} imported=${result.imported}`
+    );
+    return { ok: true, last: stored, summary, source };
   }
 
-  const okResult = {
-    ...result,
-    watermarkUts: resolvePersistWatermark(prev?.watermarkUts, result.watermarkUts),
+  const reason = lastFailReason || "播放统计同步失败";
+  const failBase =
+    lastFailResult ||
+    ({
+      ok: false as const,
+      ts: Date.now(),
+      fetched: 0,
+      matched: 0,
+      imported: 0,
+      skippedNear: 0,
+      skippedExact: 0,
+      unmatched: 0,
+      watermarkUts: prev?.watermarkUts || 0,
+      nearWindowStrategy: NEAR_WINDOW_STRATEGY,
+      reason,
+    } satisfies StatsSyncResult);
+  const failResult = {
+    ...failBase,
+    reason,
+    watermarkUts: resolvePersistWatermark(prev?.watermarkUts, failBase.watermarkUts),
   };
-  const stored = await saveStatsSyncState(toStored(okResult, hardCap));
-  const summary = formatStatsSyncSummary(stored as StatsSyncResult);
+  const stored = await saveStatsSyncState(
+    toStored(failResult, hardCap, {
+      accountId: lastFailAccount,
+      watermarksByAccount: prev?.watermarksByAccount,
+    })
+  );
   await appendScrobbleRecord({
     title: "播放统计同步",
-    artist: "lastfm→stats",
-    ok: true,
-    reason: summary,
+    artist: "stats",
+    ok: false,
+    reason,
     path: "stats_sync",
     source,
   });
-  if (result.unmatchedSamples?.length) {
-    const sample = result.unmatchedSamples
-      .slice(0, 5)
-      .map((s) => `${s.artist} - ${s.title}`)
-      .join("; ");
-    await appendLog("info", `stats sync unmatched sample: ${sample}`);
-  }
-  await appendLog(
-    "info",
-    `stats sync ok (${source}/${effectiveMode}): fetched=${result.fetched} matched=${result.matched} imported=${result.imported} near=${result.skippedNear} unmatched=${result.unmatched} wm=${okResult.watermarkUts} hardCap=${hardCap}`
-  );
-  return { ok: true, last: stored, summary, source };
+  await appendLog("error", `stats sync failed (${source}): ${reason}`);
+  return {
+    ok: false,
+    error: reason,
+    last: stored,
+    summary: formatStatsSyncSummary(stored as StatsSyncResult),
+    source,
+    httpStatus: /未安装|未启用|请先安装/.test(reason) ? 503 : 400,
+  };
 }
 
 /**

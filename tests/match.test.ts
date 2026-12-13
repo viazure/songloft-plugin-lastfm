@@ -142,11 +142,11 @@ describe("formatLovedSyncSummary", () => {
   });
 
   it("playlist name constant", () => {
-    expect(LOVED_PLAYLIST_NAME).toBe("Last.fm Loved");
+    expect(LOVED_PLAYLIST_NAME).toBe("Loved Tracks");
   });
 
   it("resolveLovedPlaylistName blank fallback", () => {
-    expect(resolveLovedPlaylistName("")).toBe("Last.fm Loved");
+    expect(resolveLovedPlaylistName("")).toBe("Loved Tracks");
     expect(resolveLovedPlaylistName(" x ")).toBe("x");
   });
 });

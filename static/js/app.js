@@ -1,7 +1,33 @@
 const { apiGet, apiPost } = SongloftPlugin;
 const ui = require("./settings-ui.js");
 
+/** Default custom-playlist name when the field is empty (keep in sync with LOVED_PLAYLIST_NAME). */
+const DEFAULT_LOVED_PLAYLIST_NAME = "Loved Tracks";
+
 function $(id) { return document.getElementById(id); }
+
+function accountLabel(id) {
+  return id === "listenbrainz" ? "ListenBrainz" : "Last.fm";
+}
+
+function lovedPreferredLabel() {
+  const id = $("lovedPreferredAccount") ? $("lovedPreferredAccount").value : "lastfm";
+  return accountLabel(id);
+}
+
+function statsPreferredLabel() {
+  const id = $("statsPreferredAccount") ? $("statsPreferredAccount").value : "lastfm";
+  return accountLabel(id);
+}
+
+function writebackTargetsLabel() {
+  const parts = [];
+  if ($("writebackTargetLastfm") ? $("writebackTargetLastfm").checked : true) parts.push("Last.fm");
+  if ($("writebackTargetListenbrainz") && $("writebackTargetListenbrainz").checked) {
+    parts.push("ListenBrainz");
+  }
+  return parts.length ? parts.join("、") : "已勾选账号";
+}
 
 function stripSecrets(raw) {
   return ui.stripSecrets ? ui.stripSecrets(raw) : String(raw ?? "");
@@ -25,7 +51,8 @@ function setFlash(text, cls) {
   }
   el.className = "toast show" + (cls && cls !== "muted" ? " " + cls : "");
   el.textContent = msg;
-  const sticky = /正在|进行中|等待网页允许/.test(msg);
+  // Only keep progress toasts sticky — do not match success copy like「正在播放测试…」.
+  const sticky = /正在同步|进行中|等待网页允许/.test(msg);
   if (sticky) return;
   const ms = cls === "err" ? 4500 : cls === "warn" ? 4000 : 3200;
   toastTimer = setTimeout(() => {
@@ -80,24 +107,32 @@ function renderScrobbles(records) {
   } else {
     box.innerHTML = list.map((r) => {
       const ok = !!r.ok;
+      const rawReason = r.reason ? stripSecrets(String(r.reason)) : "";
+      const isSkip =
+        !ok &&
+        (/^未勾选|^未记录：/.test(rawReason) ||
+          rawReason === "未勾选记录本地音乐" ||
+          rawReason === "未勾选记录网络音乐" ||
+          rawReason === "未勾选该播放方式");
       const badge = ok
         ? '<span class="badge ok">成功</span>'
-        : '<span class="badge err">失败</span>';
+        : isSkip
+          ? '<span class="badge warn">跳过</span>'
+          : '<span class="badge err">失败</span>';
       const titleText = ui.formatRecentTitle ? ui.formatRecentTitle(r) : ((r.artist || r.title) ? ((r.artist || "未知艺人") + " — " + (r.title || "未知曲名")) : (pathLabel(r.path) || "记录"));
       const title = "<strong>" + escapeHtml(titleText) + "</strong>";
       const meta = escapeHtml(ui.formatRecentMeta ? ui.formatRecentMeta(r) : formatDateTime(r.ts, true));
-      const rawReason = r.reason ? stripSecrets(String(r.reason)) : "";
       const friendly = rawReason ? friendlyLogMessage(rawReason) : "";
-      const showRaw = !ok && rawReason && friendly && friendly !== rawReason;
+      const showRaw = !ok && !isSkip && rawReason && friendly && friendly !== rawReason;
       const reason = !ok && friendly
-        ? '<div class="reason">' + escapeHtml(friendly) +
+        ? '<div class="reason' + (isSkip ? " skip" : "") + '">' + escapeHtml(friendly) +
           (showRaw
             ? '<details class="raw"><summary>查看详情</summary><pre>' + escapeHtml(rawReason) + "</pre></details>"
             : "") +
           "</div>"
         : "";
       return (
-        '<div class="scrobble-row' + (ok ? "" : " is-fail") + '">' +
+        '<div class="scrobble-row' + (ok ? "" : isSkip ? " is-skip" : " is-fail") + '">' +
           "<div>" + title + '<div class="meta">' + meta + "</div></div>" +
           "<div>" + badge + "</div>" +
           reason +
@@ -154,14 +189,20 @@ function setSaveState(id, kind, text) {
 }
 
 function scrobbleSnapshotFromForm() {
+  const targets = [];
+  if ($("targetLastfm") ? $("targetLastfm").checked : true) targets.push("lastfm");
+  if ($("targetListenbrainz") && $("targetListenbrainz").checked) targets.push("listenbrainz");
   return {
     enabled: $("enabled") ? $("enabled").checked : true,
     scrobbleLocal: $("scrobbleLocal") ? $("scrobbleLocal").checked : true,
     scrobbleNetwork: $("scrobbleNetwork") ? $("scrobbleNetwork").checked : true,
+    skipNetworkWithoutMeta: $("skipNetworkWithoutMeta") ? $("skipNetworkWithoutMeta").checked : true,
+    skipNetworkVideo: $("skipNetworkVideo") ? $("skipNetworkVideo").checked : true,
     sources: [
       $("scrobbleSourceMiot") && $("scrobbleSourceMiot").checked ? "miot" : null,
       $("scrobbleSourceSongloft") && $("scrobbleSourceSongloft").checked ? "songloft-player" : null,
     ].filter(Boolean).join(","),
+    targets: targets.join(","),
     minDurationSec: Number($("minDurationSec") ? $("minDurationSec").value : 30),
     delayPercent: Number($("delayPercent") ? $("delayPercent").value : 50),
     delayMaxSec: Number($("delayMaxSec") ? $("delayMaxSec").value : 240),
@@ -173,11 +214,15 @@ function scrobbleSnapshotFromSettings(settings) {
   const sources = Array.isArray(src.scrobbleSources)
     ? src.scrobbleSources
     : ["miot", "songloft-player"];
+  const targets = Array.isArray(src.scrobbleTargets) ? src.scrobbleTargets : ["lastfm"];
   return {
     enabled: src.enabled !== false,
     scrobbleLocal: src.scrobbleLocal !== false,
     scrobbleNetwork: src.scrobbleNetwork === true,
+    skipNetworkWithoutMeta: src.skipNetworkWithoutMeta !== false,
+    skipNetworkVideo: src.skipNetworkVideo !== false,
     sources: sources.filter(Boolean).join(","),
+    targets: targets.filter(Boolean).join(","),
     minDurationSec: src.minDurationSec ?? 30,
     delayPercent: src.delayPercent ?? 50,
     delayMaxSec: src.delayMaxSec ?? 240,
@@ -190,9 +235,11 @@ function lovedSnapshotFromForm() {
   const hours = Number(hoursRaw);
   return {
     target: lovedSyncTargetValue(),
-    name: raw || "Last.fm Loved",
+    name: raw || DEFAULT_LOVED_PLAYLIST_NAME,
     scheduleEnabled: $("lovedScheduleEnabled") ? $("lovedScheduleEnabled").checked : false,
     intervalHours: hours === 6 || hours === 12 || hours === 24 ? hours : 24,
+    sourceMode: $("lovedSourceMode") ? $("lovedSourceMode").value : "single",
+    preferred: $("lovedPreferredAccount") ? $("lovedPreferredAccount").value : "lastfm",
   };
 }
 
@@ -201,24 +248,36 @@ function lovedSnapshotFromSettings(settings) {
   const hours = src.lovedScheduleIntervalHours;
   return {
     target: src.lovedSyncTarget === "playlist" ? "playlist" : "favorites",
-    name: (src.lovedPlaylistName || "Last.fm Loved").trim() || "Last.fm Loved",
+    name: (src.lovedPlaylistName || DEFAULT_LOVED_PLAYLIST_NAME).trim() || DEFAULT_LOVED_PLAYLIST_NAME,
     scheduleEnabled: !!src.lovedScheduleEnabled,
     intervalHours: hours === 6 || hours === 12 || hours === 24 ? hours : 24,
+    sourceMode: src.lovedSourceMode === "fallback" ? "fallback" : "single",
+    preferred: src.lovedPreferredAccount === "listenbrainz" ? "listenbrainz" : "lastfm",
   };
 }
 
 function writebackSnapshotFromForm() {
-  return { enabled: $("lovedWritebackEnabled") ? $("lovedWritebackEnabled").checked : false };
+  return {
+    enabled: $("lovedWritebackEnabled") ? $("lovedWritebackEnabled").checked : false,
+    lastfmEnabled: $("writebackTargetLastfm") ? $("writebackTargetLastfm").checked : true,
+    lbEnabled: $("writebackTargetListenbrainz") ? $("writebackTargetListenbrainz").checked : false,
+  };
 }
 
 function writebackSnapshotFromSettings(settings) {
-  return { enabled: !!(settings && settings.lovedWritebackEnabled) };
+  return {
+    enabled: !!(settings && settings.lovedWritebackEnabled),
+    lastfmEnabled: !(settings && settings.lastfmWritebackEnabled === false),
+    lbEnabled: !!(settings && settings.listenbrainzWritebackEnabled),
+  };
 }
 
 function statsSnapshotFromForm() {
   return {
     hardCap: Number($("statsSyncHardCap") ? $("statsSyncHardCap").value : 500),
     scheduleEnabled: $("statsScheduleEnabled") ? $("statsScheduleEnabled").checked : false,
+    sourceMode: $("statsSourceMode") ? $("statsSourceMode").value : "single",
+    preferred: $("statsPreferredAccount") ? $("statsPreferredAccount").value : "lastfm",
   };
 }
 
@@ -227,6 +286,8 @@ function statsSnapshotFromSettings(settings) {
   return {
     hardCap: Number(src.statsSyncHardCap ?? src.hardCap ?? 500),
     scheduleEnabled: !!(src.statsScheduleEnabled),
+    sourceMode: src.statsSourceMode === "fallback" ? "fallback" : "single",
+    preferred: src.statsPreferredAccount === "listenbrainz" ? "listenbrainz" : "lastfm",
   };
 }
 
@@ -253,9 +314,22 @@ function markDirty(section) {
   if (section === "loved") {
     updateLovedModeHint();
     applyLovedExecState();
+    applyLovedSourceFields(lastStatus && lastStatus.status ? lastStatus.status : {});
   }
-  if (section === "stats") applyStatsControls();
-  if (section === "writeback") applyWritebackFields(lastWritebackSettings || {});
+  if (section === "stats") {
+    applyStatsControls();
+    applyStatsSourceVisibility(lastStatus && lastStatus.status ? lastStatus.status : {});
+    if ($("statsScheduleHint")) {
+      $("statsScheduleHint").classList.toggle(
+        "hidden",
+        !($("statsScheduleEnabled") && $("statsScheduleEnabled").checked)
+      );
+    }
+  }
+  if (section === "writeback") {
+    applyWritebackFields(lastWritebackSettings || {});
+    applyWritebackTargetsVisibility();
+  }
 }
 
 function lovedSyncTargetValue() {
@@ -274,7 +348,7 @@ function applyLovedTargetFields(settings) {
   if ($("lovedSyncTargetFavorites")) $("lovedSyncTargetFavorites").checked = target === "favorites";
   if ($("lovedSyncTargetPlaylist")) $("lovedSyncTargetPlaylist").checked = target === "playlist";
   if ($("lovedPlaylistName")) {
-    $("lovedPlaylistName").value = src.lovedPlaylistName || "Last.fm Loved";
+    $("lovedPlaylistName").value = src.lovedPlaylistName || DEFAULT_LOVED_PLAYLIST_NAME;
   }
   updateLovedTargetVisibility();
 }
@@ -282,11 +356,11 @@ function applyLovedTargetFields(settings) {
 function currentLovedDestLabel() {
   const saved = savedSnap.loved;
   if (saved && saved.target === "playlist") {
-    return "「" + (saved.name || "Last.fm Loved") + "」";
+    return "「" + (saved.name || DEFAULT_LOVED_PLAYLIST_NAME) + "」";
   }
   if (!saved && lovedSyncTargetValue() === "playlist") {
     const raw = $("lovedPlaylistName") ? $("lovedPlaylistName").value.trim() : "";
-    return "「" + (raw || "Last.fm Loved") + "」";
+    return "「" + (raw || DEFAULT_LOVED_PLAYLIST_NAME) + "」";
   }
   return "「收藏」";
 }
@@ -299,6 +373,8 @@ async function saveLovedSettings() {
     lovedPlaylistName: raw,
     lovedScheduleEnabled: !!snap.scheduleEnabled,
     lovedScheduleIntervalHours: snap.intervalHours,
+    lovedSourceMode: snap.sourceMode === "fallback" ? "fallback" : "single",
+    lovedPreferredAccount: snap.preferred === "listenbrainz" ? "listenbrainz" : "lastfm",
   });
 }
 
@@ -317,18 +393,21 @@ function applyLovedScheduleFields(settingsOrSchedule) {
       : src.intervalHours;
   if (enabledEl) enabledEl.checked = !!enabled;
   if (intervalEl) intervalEl.value = String(hours === 6 || hours === 12 || hours === 24 ? hours : 24);
+  applyLovedScheduleIntervalEnabled();
 }
 
 function updateLovedModeHint() {
   const el = $("lovedSyncModeHint");
   if (!el || !ui.lovedModeHint) return;
   const saved = lastWritebackSettings || {};
-  el.textContent = ui.lovedModeHint({
+  const text = ui.lovedModeHint({
     savedWritebackEnabled: saved.lovedWritebackEnabled === true,
     savedTarget: saved.lovedSyncTarget === "playlist" ? "playlist" : "favorites",
     formTarget: lovedSyncTargetValue(),
     hostSupported: saved.playlistSongsChangeSupported !== false,
   });
+  el.textContent = text || "";
+  el.classList.toggle("hidden", !text);
 }
 
 function applyLovedExecState() {
@@ -365,7 +444,8 @@ function applyWritebackFields(settings) {
         needsReconnect: !!src.needsReconnect,
         paused: !!(src.writebackQueuePaused || (src.needsReconnect && enabled)),
         deferBusy: src.writebackDeferReason === "busy",
-        deferRetry: src.writebackDeferReason === "retry" || (src.writebackQueueSize > 0 && src.writebackDeferReason !== "busy"),
+        deferStopped: src.writebackDeferReason === "stopped",
+        deferRetry: src.writebackDeferReason === "retry" || (src.writebackQueueSize > 0 && src.writebackDeferReason !== "busy" && src.writebackDeferReason !== "stopped"),
         lastResultOk: src.writebackLastResultOk,
         lastError: src.writebackLastError,
         truncated: !!(src.writebackSnapshotTruncated) || /起点不完整/.test(String(src.writebackStatusLine || "")),
@@ -384,10 +464,14 @@ function applyWritebackFields(settings) {
     if (supported) hostHint.classList.add("hidden");
     else hostHint.classList.remove("hidden");
   }
-  const offHint = $("writebackOffHint");
-  if (offHint) offHint.style.display = supported ? "" : "none";
   const statusEl = $("writebackStatus");
-  if (statusEl) statusEl.textContent = view.line;
+  if (statusEl) {
+    if (!supported) setStatusLine(statusEl, view.line);
+    else if (enabled) setStatusLine(statusEl, view.line);
+    else setStatusLine(statusEl, "");
+  }
+  setProBanner("writebackProBanner", !!(enabled && view.proRequired));
+  applyWritebackTargetsVisibility();
 
   const diagHint = $("diagWritebackMergeHint");
   const savedTarget = src.lovedSyncTarget === "playlist" ? "playlist" : "favorites";
@@ -398,7 +482,15 @@ function applyWritebackFields(settings) {
 
 async function saveWritebackSetting() {
   const enabled = $("lovedWritebackEnabled") ? $("lovedWritebackEnabled").checked : false;
-  return apiPost("/api/settings", { lovedWritebackEnabled: !!enabled });
+  const lastfmEnabled = $("writebackTargetLastfm") ? $("writebackTargetLastfm").checked : true;
+  const lbEnabled = $("writebackTargetListenbrainz")
+    ? $("writebackTargetListenbrainz").checked
+    : false;
+  return apiPost("/api/settings", {
+    lovedWritebackEnabled: !!enabled,
+    lastfmWritebackEnabled: !!lastfmEnabled,
+    listenbrainzWritebackEnabled: !!lbEnabled,
+  });
 }
 
 function applyStatsScheduleFields(settingsOrSchedule) {
@@ -415,6 +507,20 @@ function applyStatsScheduleFields(settingsOrSchedule) {
     capEl.value = String(src.statsSyncHardCap);
   } else if (capEl && src.hardCap !== undefined) {
     capEl.value = String(src.hardCap);
+  }
+  if ($("statsSourceMode") && src.statsSourceMode) {
+    $("statsSourceMode").value = src.statsSourceMode === "fallback" ? "fallback" : "single";
+  }
+  if ($("statsPreferredAccount") && src.statsPreferredAccount) {
+    $("statsPreferredAccount").value =
+      src.statsPreferredAccount === "listenbrainz" ? "listenbrainz" : "lastfm";
+  }
+  const disc = $("statsSourceDisconnected");
+  if (disc) {
+    const preferLb = (src.statsPreferredAccount || ($("statsPreferredAccount") && $("statsPreferredAccount").value)) === "listenbrainz";
+    const modeSingle = (src.statsSourceMode || ($("statsSourceMode") && $("statsSourceMode").value) || "single") !== "fallback";
+    const lbConnected = !!(src.listenbrainzConnected || (lastStatus && lastStatus.status && lastStatus.status.listenbrainzConnected));
+    disc.classList.toggle("hidden", !(preferLb && modeSingle && !lbConnected));
   }
 }
 
@@ -459,45 +565,65 @@ function applyStatsControls() {
 }
 
 function renderLovedStatus(res) {
-  const lastEl = $("lovedSyncLast");
-  const outcomeEl = $("lovedSyncOutcome");
-  const resultEl = $("lovedSyncResult");
-  const nextEl = $("lovedSyncNext");
-  const statusEl = $("lovedCurrentStatus");
   const view = ui.formatLovedOutcome ? ui.formatLovedOutcome(res && res.last) : null;
-  if (lastEl) {
-    lastEl.textContent = view && view.time ? ("上次同步：" + view.time) : "上次同步：尚未同步过";
-  }
-  if (outcomeEl) outcomeEl.textContent = view && view.outcome && view.time ? ("结果：" + view.outcome) : "";
-  if (resultEl) resultEl.textContent = (view && view.stats) || "";
-  const nextText = ui.scheduleNextLine
-    ? ui.scheduleNextLine(res && res.schedule)
-    : ((res && res.schedule && res.schedule.enabled) ? "下次同步：" + formatDateTime(res.schedule.nextDueAt) : "定时同步未开启");
-  if (nextEl) nextEl.textContent = nextText;
-  if (statusEl) {
-    statusEl.textContent = ui.formatLovedCurrentTarget
-      ? ui.formatLovedCurrentTarget(savedSnap.loved)
-      : ("当前目标：" + (savedSnap.loved && savedSnap.loved.target === "playlist"
-        ? ("自定义歌单「" + savedSnap.loved.name + "」")
-        : "Songloft 收藏"));
-  }
+  setStatusLine($("lovedSyncLast"), view && view.time ? ("上次同步：" + view.time) : "");
+  setStatusLine(
+    $("lovedSyncOutcome"),
+    view && view.outcome && view.time ? ("结果：" + view.outcome) : ""
+  );
+  setStatusLine($("lovedSyncResult"), (view && view.stats) || "");
+  const scheduleOn = !!(res && res.schedule && res.schedule.enabled);
+  const nextText =
+    scheduleOn && ui.scheduleNextLine
+      ? ui.scheduleNextLine(res && res.schedule)
+      : scheduleOn
+        ? "下次同步：" + formatDateTime(res.schedule.nextDueAt)
+        : "";
+  setStatusLine($("lovedSyncNext"), nextText);
+  const pro =
+    scheduleOn &&
+    res &&
+    res.last &&
+    res.last.ok === false &&
+    ui.isProCapabilityMessage &&
+    ui.isProCapabilityMessage(res.last.reason);
+  setProBanner("lovedProBanner", pro);
+  applyLovedScheduleIntervalEnabled();
 }
 
 function renderStatsStatus(res) {
-  const lastEl = $("statsSyncLast");
-  const outcomeEl = $("statsSyncOutcome");
-  const resultEl = $("statsSyncResult");
-  const nextEl = $("statsSyncNext");
   const view = ui.formatStatsOutcome ? ui.formatStatsOutcome(res && res.last) : null;
-  if (lastEl) {
-    lastEl.textContent = view && view.time ? ("上次同步：" + view.time) : "上次同步：尚未同步过";
-  }
-  if (outcomeEl) outcomeEl.textContent = view && view.outcome && view.time ? ("结果：" + view.outcome) : "";
-  if (resultEl) resultEl.textContent = (view && view.stats) || "";
-  if (nextEl) {
-    nextEl.textContent = ui.scheduleNextLine
+  setStatusLine($("statsSyncLast"), view && view.time ? ("上次同步：" + view.time) : "");
+  setStatusLine(
+    $("statsSyncOutcome"),
+    view && view.outcome && view.time ? ("结果：" + view.outcome) : ""
+  );
+  setStatusLine($("statsSyncResult"), (view && view.stats) || "");
+  const scheduleOn = !!(res && res.schedule && res.schedule.enabled);
+  const nextText =
+    scheduleOn && ui.scheduleNextLine
       ? ui.scheduleNextLine(res && res.schedule)
-      : "定时同步未开启";
+      : scheduleOn
+        ? "下次同步已安排"
+        : "";
+  setStatusLine($("statsSyncNext"), nextText);
+  if ($("statsScheduleHint")) {
+    $("statsScheduleHint").classList.toggle("hidden", !($("statsScheduleEnabled") && $("statsScheduleEnabled").checked));
+  }
+  const pro =
+    scheduleOn &&
+    res &&
+    res.last &&
+    res.last.ok === false &&
+    ui.isProCapabilityMessage &&
+    ui.isProCapabilityMessage(res.last.reason);
+  setProBanner("statsProBanner", pro);
+  const switchBtn = $("btnStatsSwitchSource");
+  if (switchBtn) {
+    const lbConnected = !!(lastStatus && lastStatus.status && lastStatus.status.listenbrainzConnected);
+    const preferredIsLastfm =
+      !$("statsPreferredAccount") || $("statsPreferredAccount").value === "lastfm";
+    switchBtn.classList.toggle("hidden", !(pro && lbConnected && preferredIsLastfm));
   }
 }
 
@@ -598,10 +724,171 @@ function updateScrobbleFilterEmptyHint() {
   hint.classList.toggle("hidden", !(contentEmpty || playbackEmpty));
 }
 
+function applyNetworkFineFilterVisibility() {
+  const wrap = $("networkFineFilter");
+  if (!wrap) return;
+  const networkOn = $("scrobbleNetwork") ? $("scrobbleNetwork").checked : true;
+  wrap.hidden = !networkOn;
+  if (!networkOn) wrap.open = false;
+}
+
 function applyScrobbleFilterDisabled(disabled) {
   ["scrobbleLocal", "scrobbleNetwork", "scrobbleSourceMiot", "scrobbleSourceSongloft"].forEach((id) => {
     if ($(id)) $(id).disabled = disabled;
   });
+  const networkOn = $("scrobbleNetwork") ? $("scrobbleNetwork").checked : true;
+  ["skipNetworkWithoutMeta", "skipNetworkVideo"].forEach((id) => {
+    if ($(id)) $(id).disabled = disabled || !networkOn;
+  });
+  applyNetworkFineFilterVisibility();
+}
+
+function applyNetworkFineFilter(settings) {
+  if ($("skipNetworkWithoutMeta")) {
+    $("skipNetworkWithoutMeta").checked = settings.skipNetworkWithoutMeta !== false;
+  }
+  if ($("skipNetworkVideo")) {
+    $("skipNetworkVideo").checked = settings.skipNetworkVideo !== false;
+  }
+  applyNetworkFineFilterVisibility();
+}
+
+function applyScrobbleTargets(settings) {
+  const connectedLb = !!(settings && settings.listenbrainzConnected);
+  const wrap = $("scrobbleTargetsWrap");
+  if (wrap) wrap.classList.toggle("hidden", !connectedLb);
+  const targets = Array.isArray(settings.scrobbleTargets) ? settings.scrobbleTargets : ["lastfm"];
+  if ($("targetLastfm")) $("targetLastfm").checked = targets.indexOf("lastfm") !== -1;
+  if ($("targetListenbrainz")) {
+    $("targetListenbrainz").checked = targets.indexOf("listenbrainz") !== -1;
+    $("targetListenbrainz").disabled = !connectedLb;
+  }
+}
+
+function applyLovedSourceFields(settings) {
+  const src = settings || {};
+  const connected = !!(src.listenbrainzConnected);
+  const preferLb =
+    ($("lovedPreferredAccount") && $("lovedPreferredAccount").value) === "listenbrainz" ||
+    src.lovedPreferredAccount === "listenbrainz";
+  const showSource = connected || preferLb;
+  if ($("lovedSourceWrap")) $("lovedSourceWrap").classList.toggle("hidden", !showSource);
+  if ($("lovedSourceMode") && !dirty.loved) {
+    $("lovedSourceMode").value = src.lovedSourceMode === "fallback" ? "fallback" : "single";
+  }
+  if ($("lovedPreferredAccount") && !dirty.loved) {
+    $("lovedPreferredAccount").value =
+      src.lovedPreferredAccount === "listenbrainz" ? "listenbrainz" : "lastfm";
+  }
+  if ($("lovedPreferredAccount")) {
+    const optLb = $("lovedPreferredAccount").querySelector('option[value="listenbrainz"]');
+    if (optLb) optLb.disabled = !connected;
+  }
+  const mode = $("lovedSourceMode") ? $("lovedSourceMode").value : src.lovedSourceMode;
+  if ($("lovedSourceHint")) {
+    $("lovedSourceHint").classList.toggle("hidden", mode !== "fallback" || !showSource);
+  }
+  const disc = $("lovedSourceDisconnected");
+  if (disc) disc.classList.toggle("hidden", !(preferLb && !connected));
+}
+
+function applyStatsSourceVisibility(settings) {
+  const src = settings || {};
+  const connected = !!(src.listenbrainzConnected);
+  const preferLb =
+    ($("statsPreferredAccount") && $("statsPreferredAccount").value) === "listenbrainz" ||
+    src.statsPreferredAccount === "listenbrainz";
+  const showSource = connected || preferLb;
+  if ($("statsSourceWrap")) $("statsSourceWrap").classList.toggle("hidden", !showSource);
+  const mode = $("statsSourceMode") ? $("statsSourceMode").value : src.statsSourceMode;
+  if ($("statsSourceHint")) {
+    $("statsSourceHint").classList.toggle("hidden", mode !== "fallback" || !showSource);
+  }
+  const disc = $("statsSourceDisconnected");
+  if (disc) disc.classList.toggle("hidden", !(preferLb && !connected));
+  if ($("statsPreferredAccount")) {
+    const optLb = $("statsPreferredAccount").querySelector('option[value="listenbrainz"]');
+    if (optLb) optLb.disabled = !connected;
+  }
+}
+
+function applyListenBrainzCard(settings) {
+  const connected = !!(settings && settings.listenbrainzConnected);
+  const user = (settings && settings.listenbrainzUsername) || "";
+  const bar = $("lbStatusBar");
+  const main = $("lbStatusMain");
+  const sub = $("lbStatusSub");
+  const cta = $("btnLbConnectCta");
+  const disc = $("btnLbDisconnect");
+  if (bar) {
+    bar.className = "status-bar " + (connected ? "ok" : "warn");
+  }
+  if (main) {
+    main.textContent = connected
+      ? user
+        ? "ListenBrainz · @" + user
+        : "ListenBrainz · 已连接"
+      : "ListenBrainz · 未连接";
+  }
+  if (sub) {
+    sub.textContent = connected ? "" : "可选，粘贴用户令牌连接";
+  }
+  if (cta) cta.hidden = connected;
+  if (disc) disc.hidden = !connected;
+  // Same pattern as Last.fm: token panel only while not connected.
+  if ($("lbConnectPanel")) $("lbConnectPanel").classList.toggle("hidden", connected);
+
+  applyLovedSourceFields(settings);
+  applyStatsSourceVisibility(settings);
+  if ($("writebackTargetListenbrainz")) {
+    $("writebackTargetListenbrainz").disabled = !connected;
+    if (!connected && !dirty.writeback) $("writebackTargetListenbrainz").checked = false;
+  }
+  if ($("lbWritebackUnavailable")) {
+    $("lbWritebackUnavailable").classList.toggle(
+      "hidden",
+      connected || !($("lovedWritebackEnabled") && $("lovedWritebackEnabled").checked)
+    );
+  }
+  if ($("writebackTargetLastfm") && !dirty.writeback) {
+    $("writebackTargetLastfm").checked = settings.lastfmWritebackEnabled !== false;
+  }
+  if ($("writebackTargetListenbrainz") && !dirty.writeback && connected) {
+    $("writebackTargetListenbrainz").checked = !!settings.listenbrainzWritebackEnabled;
+  }
+  applyWritebackTargetsVisibility();
+}
+
+function applyLovedScheduleIntervalEnabled() {
+  const on = $("lovedScheduleEnabled") ? $("lovedScheduleEnabled").checked : false;
+  const wrap = $("lovedScheduleIntervalWrap");
+  if (wrap) wrap.classList.toggle("hidden", !on);
+  if ($("lovedScheduleIntervalHours")) $("lovedScheduleIntervalHours").disabled = !on;
+}
+
+function setStatusLine(el, text) {
+  if (!el) return;
+  const t = String(text || "").trim();
+  el.textContent = t;
+  el.classList.toggle("hidden", !t);
+}
+
+function applyWritebackTargetsVisibility() {
+  const on = $("lovedWritebackEnabled") ? $("lovedWritebackEnabled").checked : false;
+  const wrap = $("writebackTargetsWrap");
+  if (wrap) wrap.classList.toggle("hidden", !on);
+  const hint = $("writebackOffHint");
+  if (hint) hint.classList.toggle("hidden", !on);
+}
+
+function setProBanner(id, show) {
+  const el = $(id);
+  if (!el) return;
+  el.classList.toggle("show", !!show);
+}
+
+function anyDirty() {
+  return !!(dirty.scrobble || dirty.loved || dirty.writeback || dirty.stats);
 }
 
 function applyConnectionUI(st, settings) {
@@ -623,22 +910,22 @@ function applyConnectionUI(st, settings) {
 
   if (state === "connected") {
     bar.classList.add("ok");
-    main.textContent = user ? ("已连接 · @" + user) : "已连接";
-    sub.textContent = st.message || "可同步播放记录";
+    main.textContent = user ? ("Last.fm · @" + user) : "Last.fm · 已连接";
+    sub.textContent = "";
     cta.hidden = true;
     disc.hidden = false;
     hideWaiting();
   } else if (state === "needsReconnect") {
     bar.classList.add("err");
-    main.textContent = user ? ("需重新连接 · @" + user) : "需重新连接";
-    sub.textContent = st.message || "连接已失效，请重新连接账号";
-    cta.textContent = "重新连接账号";
+    main.textContent = user ? ("Last.fm · 需重新连接 · @" + user) : "Last.fm · 需重新连接";
+    sub.textContent = st.message || "连接已失效，请重新连接 Last.fm";
+    cta.textContent = "重新连接 Last.fm";
     cta.classList.add("cta-pulse");
   } else {
     bar.classList.add(s.configured ? "warn" : "err");
-    main.textContent = "未连接";
-    sub.textContent = st.message || (s.configured ? "请连接 Last.fm 账号" : "请先填写应用凭证（高级）");
-    cta.textContent = "连接账号";
+    main.textContent = "Last.fm · 未连接";
+    sub.textContent = st.message || (s.configured ? "请连接 Last.fm" : "请先填写应用凭证（高级）");
+    cta.textContent = s.configured ? "连接 Last.fm" : "填写应用凭证";
     if (s.configured) cta.classList.add("cta-pulse");
   }
 
@@ -653,12 +940,19 @@ function applyConnectionUI(st, settings) {
   $("delayMaxSec").disabled = !connected;
   $("btnSave").disabled = !connected;
 
-  $("connectPanel").classList.toggle("hidden", connected);
+  // Same as before: Last.fm connect panel only while not connected.
+  if ($("connectPanel")) $("connectPanel").classList.toggle("hidden", connected);
+  if ($("altLogin")) $("altLogin").classList.remove("hidden");
+  const showInlineCreds = !connected && !s.configured;
+  if ($("inlineCreds")) $("inlineCreds").classList.toggle("hidden", !showInlineCreds);
 }
 
 function applyScrobbleFields(settings) {
   if ($("scrobbleLocal")) $("scrobbleLocal").checked = settings.scrobbleLocal !== false;
   if ($("scrobbleNetwork")) $("scrobbleNetwork").checked = settings.scrobbleNetwork === true;
+  applyNetworkFineFilter(settings);
+  applyScrobbleTargets(settings);
+  applyListenBrainzCard(settings);
   const sources = Array.isArray(settings.scrobbleSources)
     ? settings.scrobbleSources
     : ["miot", "songloft-player"];
@@ -768,13 +1062,19 @@ async function saveAuth() {
 }
 
 async function saveScrobble() {
+  const targets = [];
+  if ($("targetLastfm") ? $("targetLastfm").checked : true) targets.push("lastfm");
+  if ($("targetListenbrainz") && $("targetListenbrainz").checked) targets.push("listenbrainz");
   const body = {
     scrobbleLocal: $("scrobbleLocal").checked,
     scrobbleNetwork: $("scrobbleNetwork").checked,
+    skipNetworkWithoutMeta: $("skipNetworkWithoutMeta") ? $("skipNetworkWithoutMeta").checked : true,
+    skipNetworkVideo: $("skipNetworkVideo") ? $("skipNetworkVideo").checked : true,
     scrobbleSources: [
       $("scrobbleSourceMiot").checked ? "miot" : null,
       $("scrobbleSourceSongloft").checked ? "songloft-player" : null,
     ].filter(Boolean),
+    scrobbleTargets: targets.length ? targets : ["lastfm"],
     enabled: $("enabled").checked,
     minDurationSec: Number($("minDurationSec").value),
     delayPercent: Number($("delayPercent").value),
@@ -814,7 +1114,7 @@ async function startWebConnectFlow() {
   if (!lastConfigured && !$("apiKey").value.trim()) {
     $("section-creds").open = true;
     $("section-creds").scrollIntoView({ behavior: "smooth", block: "nearest" });
-    setFlash("请先在「应用凭证（高级）」保存 API Key / Secret，再连接账号。", "warn");
+    setFlash("请先在「应用凭证（高级）」保存 API Key / Secret，再连接 Last.fm。", "warn");
     return;
   }
   const cta = $("btnConnectCta");
@@ -849,6 +1149,17 @@ if ($("btnRecentAll")) $("btnRecentAll").onclick = () => { recentView.mode = "al
 if ($("btnRecentFailed")) $("btnRecentFailed").onclick = () => { recentView.mode = "failed"; renderScrobbles(); };
 
 $("btnConnectCta").onclick = () => {
+  if (!lastConfigured && $("btnConnectCta").textContent.indexOf("填写") !== -1) {
+    if ($("inlineCreds")) {
+      $("inlineCreds").classList.remove("hidden");
+      $("inlineCreds").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    } else {
+      $("section-creds").open = true;
+      $("section-creds").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+    setFlash("请先填写并保存应用凭证。", "warn");
+    return;
+  }
   startWebConnectFlow();
 };
 
@@ -862,7 +1173,7 @@ $("btnFinishNow").onclick = async () => {
 
 $("btnCancelWait").onclick = () => {
   hideWaiting();
-  setFlash("已取消等待。需要时再点「连接账号」。", "muted");
+  setFlash("已取消等待。需要时再点「连接 Last.fm」。", "muted");
 };
 
 $("btnSaveAuth").onclick = async () => {
@@ -870,9 +1181,9 @@ $("btnSaveAuth").onclick = async () => {
     const res = await saveAuth();
     const hint = $("credsNextHint");
     hint.classList.remove("hidden");
-    let flash = "应用凭证已保存。下一步：连接账号。";
+    let flash = "应用凭证已保存。下一步：连接 Last.fm。";
     if (res && res.sessionInvalidated) {
-      flash = "应用凭证已更新，旧连接已作废。请重新连接账号。";
+      flash = "应用凭证已更新，旧连接已作废。请重新连接 Last.fm。";
     }
     await refresh({ flash, flashCls: "warn", keepFlash: true });
     $("btnConnectCta").classList.add("cta-pulse");
@@ -885,8 +1196,12 @@ $("btnSaveAuth").onclick = async () => {
   "enabled",
   "scrobbleLocal",
   "scrobbleNetwork",
+  "skipNetworkWithoutMeta",
+  "skipNetworkVideo",
   "scrobbleSourceMiot",
   "scrobbleSourceSongloft",
+  "targetLastfm",
+  "targetListenbrainz",
   "minDurationSec",
   "delayPercent",
   "delayMaxSec",
@@ -895,6 +1210,10 @@ $("btnSaveAuth").onclick = async () => {
   if (!el) return;
   el.addEventListener("change", () => {
     updateScrobbleFilterEmptyHint();
+    if (id === "scrobbleNetwork") {
+      const connected = connectionState((lastStatus && lastStatus.status) || {}) === "connected";
+      applyScrobbleFilterDisabled(!connected);
+    }
     markDirty("scrobble");
   });
   if (el.tagName === "INPUT" && (el.type === "number" || el.type === "text")) {
@@ -930,18 +1249,23 @@ $("btnLogin").onclick = async () => {
 };
 
 $("btnDisconnect").onclick = async () => {
-  if (!window.confirm("确定断开与 Last.fm 的连接？")) return;
+  if (!window.confirm("确定断开 Last.fm？")) return;
   await apiPost("/api/logout", {});
   await refresh({ flash: "已断开连接", flashCls: "muted" });
 };
+
+function flashOkTo(res, fallback) {
+  const to = res && res.okTo ? String(res.okTo) : "";
+  return to ? fallback + " → " + to : fallback;
+}
 
 $("btnNp").onclick = async () => {
   try {
     const res = await apiPost("/api/test/nowplaying", {});
     if (!res.ok) throw new Error(res.error || "failed");
-    await refresh({ flash: "正在播放测试已发送", flashCls: "ok" });
+    await refresh({ flash: flashOkTo(res, "测正在播放：已发送"), flashCls: "ok" });
   } catch (e) {
-    setFlash("Now Playing 失败: " + friendlyLogMessage(e.message), "err");
+    setFlash("测正在播放失败: " + friendlyLogMessage(e.message), "err");
     await refresh({ keepFlash: true }).catch(() => {});
   }
 };
@@ -950,9 +1274,9 @@ $("btnSc").onclick = async () => {
   try {
     const res = await apiPost("/api/test/scrobble", {});
     if (!res.ok) throw new Error(res.error || "failed");
-    await refresh({ flash: "记播放测试已发送", flashCls: "ok" });
+    await refresh({ flash: flashOkTo(res, "测记录播放：已发送"), flashCls: "ok" });
   } catch (e) {
-    setFlash("记录播放失败: " + friendlyLogMessage(e.message), "err");
+    setFlash("测记录播放失败: " + friendlyLogMessage(e.message), "err");
     await refresh({ keepFlash: true }).catch(() => {});
   }
 };
@@ -960,7 +1284,10 @@ $("btnSc").onclick = async () => {
 $("btnLove").onclick = async () => {
   try {
     const res = await doLove("love");
-    await refresh({ flash: "已标为喜欢：" + res.artist + " — " + res.title, flashCls: "ok" });
+    await refresh({
+      flash: flashOkTo(res, "已标为喜欢：" + res.artist + " — " + res.title),
+      flashCls: "ok",
+    });
   } catch (e) {
     setFlash("标为喜欢失败: " + friendlyLogMessage(e.message), "err");
     await refresh({ keepFlash: true }).catch(() => {});
@@ -970,7 +1297,10 @@ $("btnLove").onclick = async () => {
 $("btnUnlove").onclick = async () => {
   try {
     const res = await doLove("unlove");
-    await refresh({ flash: "已取消喜欢：" + res.artist + " — " + res.title, flashCls: "ok" });
+    await refresh({
+      flash: flashOkTo(res, "已取消喜欢：" + res.artist + " — " + res.title),
+      flashCls: "ok",
+    });
   } catch (e) {
     setFlash("取消喜欢失败: " + friendlyLogMessage(e.message), "err");
     await refresh({ keepFlash: true }).catch(() => {});
@@ -987,7 +1317,10 @@ async function loveProbe(kind) {
   try {
     const res = await doLove(kind, { artist, title });
     const verb = kind === "love" ? "已标为喜欢" : "已取消喜欢";
-    await refresh({ flash: verb + "：" + res.artist + " — " + res.title, flashCls: "ok" });
+    await refresh({
+      flash: flashOkTo(res, verb + "：" + res.artist + " — " + res.title),
+      flashCls: "ok",
+    });
   } catch (e) {
     setFlash((kind === "love" ? "标为喜欢" : "取消喜欢") + "失败: " + friendlyLogMessage(e.message), "err");
     await refresh({ keepFlash: true }).catch(() => {});
@@ -1020,7 +1353,10 @@ if ($("btnSaveLovedSettings")) $("btnSaveLovedSettings").onclick = async () => {
 };
 
 if ($("lovedWritebackEnabled")) {
-  $("lovedWritebackEnabled").addEventListener("change", () => markDirty("writeback"));
+  $("lovedWritebackEnabled").addEventListener("change", () => {
+    applyWritebackTargetsVisibility();
+    markDirty("writeback");
+  });
 }
 
 if ($("btnSaveWriteback")) $("btnSaveWriteback").onclick = async () => {
@@ -1032,8 +1368,8 @@ if ($("btnSaveWriteback")) $("btnSaveWriteback").onclick = async () => {
     if (res.lovedWritebackEnabled) {
       if (res.snapshotInitialized) {
         flash = res.writebackReopened
-          ? "已重新记下当前喜欢。关闭期间的改动不会补写到 Last.fm。"
-          : "已记下当前喜欢。之后在「收藏」里的改动会写回 Last.fm。";
+          ? "已重新记下当前喜欢。关闭期间的改动不会补写到" + writebackTargetsLabel() + "。"
+          : "已记下当前喜欢。之后在「收藏」里的改动会写回" + writebackTargetsLabel() + "。";
       } else if (res.snapshotError) {
         flash =
           "开关已打开，但还没记下当前喜欢：" +
@@ -1061,10 +1397,26 @@ $("btnSyncLoved").onclick = async () => {
     setFlash(gate.reason, "warn");
     return;
   }
+  const wb = lastWritebackSettings || {};
+  const merge =
+    wb.lovedWritebackEnabled === true &&
+    (savedSnap.loved ? savedSnap.loved.target : lovedSyncTargetValue()) === "favorites";
+  if (!merge) {
+    const dest = currentLovedDestLabel();
+    const src = lovedPreferredLabel();
+    const okConfirm = window.confirm(
+      "将用" +
+        src +
+        "的喜欢覆盖" +
+        dest +
+        "。只在 Songloft 点过、来源没有的喜欢可能会被拿掉。确定继续？"
+    );
+    if (!okConfirm) return;
+  }
   const btn = $("btnSyncLoved");
   btn.disabled = true;
   try {
-    setFlash("正在同步 Last.fm 喜欢到" + currentLovedDestLabel() + "…", "muted");
+    setFlash("正在同步" + lovedPreferredLabel() + "喜欢到" + currentLovedDestLabel() + "…", "muted");
     const res = await apiPost("/api/loved-playlist/sync", {});
     if (!res.ok) throw new Error(res.error || "同步失败");
     await refresh({
@@ -1081,7 +1433,10 @@ $("btnLoveTest").onclick = async () => {
   try {
     const res = await apiPost("/api/test/love", {});
     if (!res.ok) throw new Error(res.error || "failed");
-    await refresh({ flash: "喜欢测试已发送：" + res.artist + " — " + res.title, flashCls: "ok" });
+    await refresh({
+      flash: flashOkTo(res, "喜欢测试已发送：" + res.artist + " — " + res.title),
+      flashCls: "ok",
+    });
   } catch (e) {
     setFlash("喜欢测试失败: " + friendlyLogMessage(e.message), "err");
     await refresh({ keepFlash: true }).catch(() => {});
@@ -1092,7 +1447,10 @@ $("btnUnloveTest").onclick = async () => {
   try {
     const res = await apiPost("/api/test/unlove", {});
     if (!res.ok) throw new Error(res.error || "failed");
-    await refresh({ flash: "取消喜欢测试已发送：" + res.artist + " — " + res.title, flashCls: "ok" });
+    await refresh({
+      flash: flashOkTo(res, "取消喜欢测试已发送：" + res.artist + " — " + res.title),
+      flashCls: "ok",
+    });
   } catch (e) {
     setFlash("取消喜欢测试失败: " + friendlyLogMessage(e.message), "err");
     await refresh({ keepFlash: true }).catch(() => {});
@@ -1100,6 +1458,9 @@ $("btnUnloveTest").onclick = async () => {
 };
 
 document.addEventListener("DOMContentLoaded", () => {
+  applyNetworkFineFilterVisibility();
+  applyLovedScheduleIntervalEnabled();
+  applyWritebackTargetsVisibility();
   refresh().catch((e) => setFlash(String(e), "err"));
 });
 
@@ -1119,6 +1480,10 @@ $("btnSaveStatsSettings") && ($("btnSaveStatsSettings").onclick = async () => {
       statsSyncHardCap: Number(raw),
       statsScheduleEnabled: !!enabled,
       statsScheduleIntervalHours: 24,
+      statsSourceMode: $("statsSourceMode") ? $("statsSourceMode").value : "single",
+      statsPreferredAccount: $("statsPreferredAccount")
+        ? $("statsPreferredAccount").value
+        : "lastfm",
     });
     await refresh({ flash: "统计设置已保存", flashCls: "ok", reset: ["stats"], saved: "stats" });
   } catch (e) {
@@ -1139,7 +1504,7 @@ $("btnSyncStats") && ($("btnSyncStats").onclick = async () => {
   const fullBtn = $("btnSyncStatsFull");
   if (fullBtn) fullBtn.disabled = true;
   try {
-    setFlash("正在同步 Last.fm → 播放统计…", "muted");
+    setFlash("正在同步" + statsPreferredLabel() + " → 播放统计…", "muted");
     const res = await apiPost("/api/stats-sync", {});
     if (!res || res.ok === false) {
       throw new Error((res && (res.error || res.summary)) || "同步失败");
@@ -1219,4 +1584,132 @@ $("btnSyncStatsFull") && ($("btnSyncStatsFull").onclick = async () => {
   } finally {
     applyStatsControls();
   }
+});
+
+if ($("btnSaveAuthInline")) {
+  $("btnSaveAuthInline").onclick = async () => {
+    try {
+      const body = {};
+      const key = $("apiKeyInline") ? $("apiKeyInline").value.trim() : "";
+      const secret = $("apiSecretInline") ? $("apiSecretInline").value.trim() : "";
+      if (key) body.apiKey = key;
+      if (secret) body.apiSecret = secret;
+      if (!body.apiKey || !body.apiSecret) {
+        setFlash("请填写 API Key 和 Shared Secret。", "warn");
+        return;
+      }
+      await apiPost("/api/settings", body);
+      if ($("apiKeyInline")) $("apiKeyInline").value = "";
+      if ($("apiSecretInline")) $("apiSecretInline").value = "";
+      await refresh({ flash: "应用凭证已保存。下一步：连接 Last.fm。", flashCls: "warn" });
+    } catch (e) {
+      setFlash("保存凭证失败: " + friendlyLogMessage(e.message), "err");
+    }
+  };
+}
+
+function openLbConnectPanel() {
+  const panel = $("lbConnectPanel");
+  if (!panel) return;
+  panel.classList.remove("hidden");
+  panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  if ($("lbToken")) $("lbToken").focus();
+}
+
+if ($("btnLbConnectCta")) {
+  $("btnLbConnectCta").onclick = () => openLbConnectPanel();
+}
+
+if ($("btnLbConnect")) {
+  $("btnLbConnect").onclick = async () => {
+    try {
+      const token = $("lbToken") ? $("lbToken").value.trim() : "";
+      const res = await apiPost("/api/listenbrainz/connect", { token });
+      if (!res.ok) throw new Error(res.error || "连接失败");
+      if ($("lbToken")) $("lbToken").value = "";
+      await refresh({ flash: "已连接 ListenBrainz @" + (res.username || ""), flashCls: "ok" });
+    } catch (e) {
+      setFlash("ListenBrainz 连接失败: " + friendlyLogMessage(e.message), "err");
+    }
+  };
+}
+
+if ($("btnLbDisconnect")) {
+  $("btnLbDisconnect").onclick = async () => {
+    if (!window.confirm("确定断开 ListenBrainz？")) return;
+    try {
+      await apiPost("/api/listenbrainz/disconnect", {});
+      await refresh({ flash: "已断开 ListenBrainz", flashCls: "muted" });
+    } catch (e) {
+      setFlash("断开失败: " + friendlyLogMessage(e.message), "err");
+    }
+  };
+}
+
+if ($("btnDisableWritebackPro")) {
+  $("btnDisableWritebackPro").onclick = async () => {
+    if ($("lovedWritebackEnabled")) $("lovedWritebackEnabled").checked = false;
+    try {
+      await saveWritebackSetting();
+      await refresh({ flash: "已关闭收藏写回", flashCls: "ok", reset: ["writeback"], saved: "writeback" });
+    } catch (e) {
+      setFlash(friendlyLogMessage(e.message), "err");
+    }
+  };
+}
+
+if ($("btnDisableLovedSchedulePro")) {
+  $("btnDisableLovedSchedulePro").onclick = async () => {
+    if ($("lovedScheduleEnabled")) $("lovedScheduleEnabled").checked = false;
+    try {
+      await saveLovedSettings();
+      await refresh({ flash: "已关闭喜欢定时同步", flashCls: "ok", reset: ["loved"], saved: "loved" });
+    } catch (e) {
+      setFlash(friendlyLogMessage(e.message), "err");
+    }
+  };
+}
+
+if ($("btnDisableStatsSchedulePro")) {
+  $("btnDisableStatsSchedulePro").onclick = async () => {
+    if ($("statsScheduleEnabled")) $("statsScheduleEnabled").checked = false;
+    try {
+      await apiPost("/api/settings", { statsScheduleEnabled: false });
+      await refresh({ flash: "已关闭统计定时同步", flashCls: "ok", reset: ["stats"], saved: "stats" });
+    } catch (e) {
+      setFlash(friendlyLogMessage(e.message), "err");
+    }
+  };
+}
+
+if ($("btnStatsSwitchSource")) {
+  $("btnStatsSwitchSource").onclick = () => {
+    const wrap = $("statsSourceWrap");
+    if (wrap) {
+      wrap.classList.remove("hidden");
+      wrap.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+    if ($("statsSourceMode")) $("statsSourceMode").focus();
+  };
+}
+
+["lovedScheduleEnabled", "lovedSourceMode", "lovedPreferredAccount"].forEach((id) => {
+  if ($(id)) {
+    $(id).addEventListener("change", () => {
+      if (id === "lovedScheduleEnabled") applyLovedScheduleIntervalEnabled();
+      markDirty("loved");
+    });
+  }
+});
+["writebackTargetLastfm", "writebackTargetListenbrainz"].forEach((id) => {
+  if ($(id)) $(id).addEventListener("change", () => markDirty("writeback"));
+});
+["statsSourceMode", "statsPreferredAccount", "statsScheduleEnabled"].forEach((id) => {
+  if ($(id)) $(id).addEventListener("change", () => markDirty("stats"));
+});
+
+window.addEventListener("beforeunload", (e) => {
+  if (!anyDirty()) return;
+  e.preventDefault();
+  e.returnValue = "";
 });

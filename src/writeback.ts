@@ -56,7 +56,7 @@ export interface WritebackJob {
 
 export type LockResult<T> = { skipped: true } | { skipped: false; result: T };
 
-export type WritebackQueueDeferReason = "busy" | "retry" | "paused" | null;
+export type WritebackQueueDeferReason = "busy" | "retry" | "paused" | "stopped" | null;
 
 export interface WritebackQueueDeps {
   love(artist: string, title: string): Promise<void>;
@@ -80,10 +80,22 @@ export interface WritebackQueueDeps {
 
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-/** 限流 / 服务暂不可用 / 网络抖动可重试；会话或凭证失效不可重试。 */
+/**
+ * Last.fm error 33 / Pro-only capability. Terminal for this job — not a session
+ * failure and not a transient network error.
+ */
+export function isLastFmProRequiredError(err: unknown): boolean {
+  const s = String(err ?? "");
+  return /error\s*33\b|Subscribers Only|requires?\s+(a\s+)?Last\.?fm\s+Pro|Last\.?fm\s+Pro\s+only/i.test(
+    s
+  );
+}
+
+/** 限流 / 服务暂不可用 / 网络抖动可重试；会话、凭证失效、Pro/33 不可重试。 */
 export function isRetryableWritebackError(err: unknown): boolean {
   const s = String(err ?? "");
   if (isInvalidSessionError(s)) return false;
+  if (isLastFmProRequiredError(s)) return false;
   return !/Invalid API key|error\s*10\b|Authentication Failed|error\s*4\b/i.test(s);
 }
 
@@ -138,8 +150,12 @@ export class LovedWritebackQueue {
     void this.kick();
   }
 
-  /** 会话恢复后允许继续处理积压。 */
+  /**
+   * 会话恢复后允许继续处理积压。
+   * 队首已因 Pro/33 判定 stopped 时不再向 Last.fm 发请求（保存设置也不打）。
+   */
   resume(): void {
+    if (this.lastDeferReason === "stopped") return;
     this.paused = false;
     this.lastDeferReason = null;
     void this.kick();
@@ -169,6 +185,7 @@ export class LovedWritebackQueue {
   }
 
   async kick(): Promise<void> {
+    if (this.lastDeferReason === "stopped") return;
     if (this.running) return this.inflight ?? undefined;
     this.running = true;
     const run = (async () => {
@@ -206,13 +223,16 @@ export class LovedWritebackQueue {
         return "deferred";
       }
       if (!gate.retryable || attempt === maxAttempts - 1) {
-        this.lastDeferReason = "retry";
+        const stopped = !gate.retryable && isLastFmProRequiredError(gate.reason);
+        this.lastDeferReason = stopped ? "stopped" : "retry";
         this.lastError = gate.reason;
         this.log(
           "warn",
-          `写回失败，留在队列稍后重试：${job.artist} - ${job.title}（${gate.reason}）`
+          stopped
+            ? `写回已停止：当前目标暂时无法完成这项操作（${job.artist} - ${job.title}）`
+            : `写回失败，留在队列稍后重试：${job.artist} - ${job.title}（${gate.reason}）`
         );
-        this.deps.onDeferred?.(job, "retry");
+        this.deps.onDeferred?.(job, this.lastDeferReason);
         this.deps.onFailed?.(job, gate.reason);
         return "deferred";
       }

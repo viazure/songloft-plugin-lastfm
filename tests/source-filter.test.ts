@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   deriveOnlyMiot,
   getScrobbleSkipReason,
+  isPolicySkipReason,
+  isSpokenWordSource,
   normalizeScrobbleSources,
   shouldSkipScrobble,
   sourcesFromLegacyOnlyMiot,
@@ -73,6 +75,81 @@ describe("shouldSkipScrobble / getScrobbleSkipReason", () => {
         playSource: "songloft-player",
       })
     ).toBe(false);
+  });
+
+  it("network fine filter skips podcast/audiobook and videos when consulted", () => {
+    // Podcasts always have artists — path/dedup is the real signal.
+    expect(
+      getScrobbleSkipReason({
+        scrobbleLocal: true,
+        scrobbleNetwork: true,
+        scrobbleSources: [...bothSources],
+        songType: "remote",
+        playSource: "miot",
+        artist: "重轻",
+        pluginEntryPath: "podcast",
+      })
+    ).toBe("未记录：播客或有声书");
+    expect(
+      getScrobbleSkipReason({
+        scrobbleLocal: true,
+        scrobbleNetwork: true,
+        scrobbleSources: [...bothSources],
+        songType: "remote",
+        playSource: "miot",
+        dedupKey: "podcast:feed:ep",
+      })
+    ).toBe("未记录：播客或有声书");
+    expect(
+      getScrobbleSkipReason({
+        scrobbleLocal: true,
+        scrobbleNetwork: true,
+        scrobbleSources: [...bothSources],
+        songType: "remote",
+        playSource: "miot",
+        artist: "Some Artist",
+        isVideo: true,
+        pluginEntryPath: "bili",
+      })
+    ).toBe("未记录：这是视频");
+    expect(
+      getScrobbleSkipReason({
+        scrobbleLocal: true,
+        scrobbleNetwork: true,
+        scrobbleSources: [...bothSources],
+        songType: "remote",
+        playSource: "miot",
+        artist: "Some Artist",
+        isVideo: false,
+        pluginEntryPath: "daily-recommendation",
+      })
+    ).toBeNull();
+    // Empty artist alone must not skip (podcasts also have artists).
+    expect(
+      getScrobbleSkipReason({
+        scrobbleLocal: true,
+        scrobbleNetwork: true,
+        scrobbleSources: [...bothSources],
+        songType: "remote",
+        playSource: "miot",
+        artist: "",
+        pluginEntryPath: "",
+      })
+    ).toBeNull();
+  });
+
+  it("network fine filter fail-opens when meta read failed", () => {
+    expect(
+      getScrobbleSkipReason({
+        scrobbleLocal: true,
+        scrobbleNetwork: true,
+        scrobbleSources: [...bothSources],
+        songType: "remote",
+        playSource: "miot",
+        pluginEntryPath: "podcast",
+        metaReadFailed: true,
+      })
+    ).toBeNull();
   });
 
   it("unidentified / missing songType does not skip on content axis", () => {
@@ -174,5 +251,24 @@ describe("sources helpers", () => {
     expect(deriveOnlyMiot(["miot", "songloft-player"])).toBe(false);
     expect(deriveOnlyMiot(["songloft-player"])).toBe(false);
     expect(deriveOnlyMiot([])).toBe(false);
+  });
+});
+
+describe("isSpokenWordSource", () => {
+  it("matches podcast plugin path and dedup prefix", () => {
+    expect(isSpokenWordSource({ pluginEntryPath: "podcast" })).toBe(true);
+    expect(isSpokenWordSource({ dedupKey: "podcast:abc:ep" })).toBe(true);
+    expect(isSpokenWordSource({ pluginEntryPath: "audiobook-x" })).toBe(true);
+    expect(isSpokenWordSource({ pluginEntryPath: "daily-recommendation" })).toBe(false);
+  });
+});
+
+describe("isPolicySkipReason", () => {
+  it("treats content/network fine-filter skips as policy, not hard failures", () => {
+    expect(isPolicySkipReason("未勾选记录网络音乐")).toBe(true);
+    expect(isPolicySkipReason("未记录：播客或有声书")).toBe(true);
+    expect(isPolicySkipReason("未记录：没有音乐元数据")).toBe(true);
+    expect(isPolicySkipReason("未记录：这是视频")).toBe(true);
+    expect(isPolicySkipReason("Last.FM error 33: Subscribers Only")).toBe(false);
   });
 });

@@ -19,8 +19,18 @@ import {
 } from "./store";
 import { favoritesEchoSuppressor } from "./echo";
 import { WritebackService } from "./writeback-run";
-import { HOST_EVENT_SUPPORT_HINT, isPlaylistSongsChangeSupported } from "./writeback";
+import {
+  HOST_EVENT_SUPPORT_HINT,
+  isLastFmProRequiredError,
+  isPlaylistSongsChangeSupported,
+} from "./writeback";
+import { getListenBrainzClient, refreshAccountClients } from "./submit";
+import { friendlyListenBrainzError } from "./scrobbler/listenbrainz";
 export { EchoSuppressor } from "./echo";
+
+/** 写回起点未能记下时的约定文案（含 Pro/33，不套队列「已停止重试」）。 */
+export const WRITEBACK_BASELINE_FAILED =
+  "未能记下写回起点，暂时无法写回。可稍后再开、改写回目标，或先关掉这一项。";
 
 let service: WritebackService | null = null;
 let attached = false;
@@ -35,11 +45,106 @@ function build(): WritebackService {
       save: saveWritebackSnapshot,
     },
     getWriteApi: async () => {
-      const client = await refreshScrobbler();
-      if (!client || !(await client.isReady())) return null;
+      const settings = await loadSettings();
+      const wantLfm = settings.lastfmWritebackEnabled !== false;
+      const wantLb = settings.listenbrainzWritebackEnabled === true;
+      if (!wantLfm && !wantLb) return null;
+      const client = wantLfm ? await refreshScrobbler() : null;
+      if (wantLfm && (!client || !(await client.isReady()))) return null;
       return {
-        love: (artist, title) => client.love(artist, title),
-        unlove: (artist, title) => client.unlove(artist, title),
+        love: async (artist, title) => {
+          const cur = await loadSettings();
+          const doLfm = cur.lastfmWritebackEnabled !== false;
+          const doLb = cur.listenbrainzWritebackEnabled === true;
+          let lastfmError: unknown = null;
+          if (doLfm && client) {
+            try {
+              await client.love(artist, title);
+            } catch (e) {
+              lastfmError = e;
+            }
+          }
+          let lbError: unknown = null;
+          if (doLb) {
+            await refreshAccountClients(cur);
+            const lb = getListenBrainzClient();
+            if (lb && (await lb.isReady())) {
+              try {
+                const mbid = await lb.lookupRecordingMbid(artist, title);
+                if (!mbid) {
+                  throw new Error(`此项这次没写成：${artist} - ${title}（无法确定录音）`);
+                }
+                await lb.submitFeedback({ score: 1, recordingMbid: mbid });
+              } catch (e) {
+                lbError = e;
+              }
+            } else if (!doLfm) {
+              lbError = new Error("ListenBrainz 未连接");
+            }
+          }
+          if (lastfmError) {
+            if (doLb && !lbError && isLastFmProRequiredError(lastfmError)) {
+              songloft.log.warn(
+                `[lastfm] Last.fm write-back stopped (Pro/33); ListenBrainz love ok: ${artist} - ${title}`
+              );
+              return;
+            }
+            if (!doLb) throw lastfmError;
+            if (lbError) {
+              throw new Error(
+                `Last.fm：${friendlyLastFmError(lastfmError)}；ListenBrainz：${friendlyListenBrainzError(lbError)}`
+              );
+            }
+          }
+          if (lbError) throw lbError;
+        },
+        unlove: async (artist, title) => {
+          const cur = await loadSettings();
+          const doLfm = cur.lastfmWritebackEnabled !== false;
+          const doLb = cur.listenbrainzWritebackEnabled === true;
+          let lastfmError: unknown = null;
+          if (doLfm && client) {
+            try {
+              await client.unlove(artist, title);
+            } catch (e) {
+              lastfmError = e;
+            }
+          }
+          let lbError: unknown = null;
+          if (doLb) {
+            await refreshAccountClients(cur);
+            const lb = getListenBrainzClient();
+            if (lb && (await lb.isReady())) {
+              try {
+                const mbid = await lb.lookupRecordingMbid(artist, title);
+                if (!mbid) {
+                  throw new Error(`此项这次没写成：${artist} - ${title}（无法确定录音）`);
+                }
+                // Cancel love only — never hate (-1).
+                await lb.submitFeedback({ score: 0, recordingMbid: mbid });
+              } catch (e) {
+                lbError = e;
+              }
+            } else if (!doLfm) {
+              lbError = new Error("ListenBrainz 未连接");
+            }
+          }
+          if (lastfmError) {
+            if (doLb && !lbError && isLastFmProRequiredError(lastfmError)) {
+              songloft.log.warn(
+                `[lastfm] Last.fm write-back stopped (Pro/33); ListenBrainz unlove ok: ${artist} - ${title}`
+              );
+              return;
+            }
+            if (!doLb) throw lastfmError;
+            if (lbError) {
+              throw new Error(
+                `Last.fm：${friendlyLastFmError(lastfmError)}；ListenBrainz：${friendlyListenBrainzError(lbError)}`
+              );
+            }
+          }
+          if (lbError) throw lbError;
+        },
       };
     },
     withLock: (fn) => lovedScheduler.runExclusive(fn),
@@ -149,6 +254,45 @@ export function isWritebackSessionInvalid(err: unknown): boolean {
 export async function initWritebackSnapshot(): Promise<{ ok: boolean; reason: string }> {
   try {
     const settings = await loadSettings();
+    const wantLfm = settings.lastfmWritebackEnabled !== false;
+    const wantLb = settings.listenbrainzWritebackEnabled === true;
+    if (!wantLfm && !wantLb) {
+      const reason = "请至少勾选一个写回目标";
+      await saveWritebackMeta({
+        snapshotError: reason,
+        lastError: "",
+        lastResultOk: null,
+        paused: false,
+        openedOnce: true,
+      });
+      return { ok: false, reason };
+    }
+
+    // Last.fm off (e.g. non-Pro): favorites-only baseline so ListenBrainz write-back can still arm.
+    if (!wantLfm) {
+      if (!settings.listenbrainzToken || !settings.listenbrainzUsername) {
+        const reason = "请先连接 ListenBrainz，否则无法记下起点，也不会写回";
+        await saveWritebackMeta({
+          snapshotError: reason,
+          lastError: "",
+          lastResultOk: null,
+          paused: false,
+          openedOnce: true,
+        });
+        return { ok: false, reason };
+      }
+      await getWritebackService().buildSnapshot({ loved: [], truncated: false });
+      await saveWritebackMeta({
+        snapshotError: "",
+        lastError: "",
+        lastResultOk: null,
+        paused: false,
+        openedOnce: true,
+      });
+      songloft.log.info("[lastfm] write-back baseline ready (ListenBrainz-only; empty Last.fm set)");
+      return { ok: true, reason: "" };
+    }
+
     const client = await refreshScrobbler();
     if (!settings.username) {
       const reason = "请先连接账号，否则无法记下起点，也不会写回";
@@ -189,7 +333,9 @@ export async function initWritebackSnapshot(): Promise<{ ok: boolean; reason: st
     );
     return { ok: true, reason: "" };
   } catch (e) {
-    const reason = friendlyLastFmError(e);
+    const reason = isLastFmProRequiredError(e)
+      ? WRITEBACK_BASELINE_FAILED
+      : friendlyLastFmError(e);
     await saveWritebackMeta({
       snapshotError: reason,
       lastError: "",

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   HOST_EVENT_SUPPORT_HINT,
+  isLastFmProRequiredError,
   isPlaylistSongsChangeSupported,
   isRetryableWritebackError,
   LovedWritebackQueue,
@@ -101,6 +102,7 @@ describe("isRetryableWritebackError", () => {
     expect(isRetryableWritebackError("fetch failed")).toBe(true);
     expect(isRetryableWritebackError("Last.FM error 9: Invalid session key")).toBe(false);
     expect(isRetryableWritebackError("Last.FM error 10: Invalid API key")).toBe(false);
+    expect(isRetryableWritebackError("Last.FM error 33: Subscribers Only")).toBe(false);
   });
 });
 
@@ -258,5 +260,29 @@ describe("LovedWritebackQueue", () => {
     await h.queue.kick();
     expect(h.calls).toEqual([{ kind: "love", artist: "A8", title: "T8" }]);
     expect(h.queue.size()).toBe(0);
+  });
+
+  it("stops on Last.fm error 33 without retrying and resume does not re-hit Last.fm", async () => {
+    expect(isLastFmProRequiredError("Last.FM error 33: Subscribers Only")).toBe(true);
+    let calls = 0;
+    const queue = new LovedWritebackQueue({
+      love: async () => {
+        calls += 1;
+        throw new Error("Last.FM error 33: Subscribers Only");
+      },
+      unlove: async () => {},
+      withLock: async (fn) => ({ skipped: false as const, result: await fn() }),
+      sleep: async () => {},
+      maxAttempts: 5,
+    });
+    queue.enqueue(job(33));
+    await queue.kick();
+    expect(calls).toBe(1);
+    expect(queue.size()).toBe(1);
+    expect(queue.lastDefer()).toBe("stopped");
+    queue.resume();
+    await queue.kick();
+    expect(calls).toBe(1);
+    expect(queue.lastDefer()).toBe("stopped");
   });
 });

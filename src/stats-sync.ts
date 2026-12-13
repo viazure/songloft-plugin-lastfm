@@ -176,13 +176,23 @@ export function formatStatsSyncSummary(r: StatsSyncResult | null | undefined): s
   return `${when} · ${base}${trunc} · 同曲前后 120 秒内不重复`;
 }
 
+export interface RecentTracksProvider {
+  getRecentTracks(opts?: {
+    username?: string;
+    hardCap?: number;
+    fromUts?: number;
+  }): Promise<{ tracks: RecentTrackRef[]; truncated: boolean }>;
+}
+
 export interface StatsSyncDeps {
-  scrobbler: LastFmScrobbler;
+  scrobbler: RecentTracksProvider | LastFmScrobbler;
   username: string;
   songsApi: { list(options?: { limit?: number; offset?: number }): Promise<Array<{ id: number; artist?: string; title?: string; mbid?: string }>> };
   hardCap?: number;
   /** Exclusive watermark: only tracks with uts > this. */
   watermarkUts?: number;
+  /** Account id written into PlayRecord.source / stored result. */
+  accountId?: "lastfm" | "listenbrainz";
   fetchFn?: StatsFetchFn;
   now?: () => number;
 }
@@ -267,11 +277,12 @@ export async function syncRecentToStats(deps: StatsSyncDeps): Promise<StatsSyncR
     const { kept, skippedNear } = filterNearWindow(matched.candidates, existing);
     partial.skippedNear = skippedNear;
 
+    const accountId = deps.accountId === "listenbrainz" ? "listenbrainz" : "lastfm";
     const records: StatsPlayRecord[] = kept.map((c) => ({
       songId: c.songId,
       title: c.title,
       artist: c.artist,
-      source: "lastfm",
+      source: accountId,
       timestamp: c.timestamp,
     }));
 

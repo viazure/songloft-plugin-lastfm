@@ -12,7 +12,7 @@ export interface Listen {
 }
 
 export interface Scrobbler {
-  readonly id: string;
+  readonly id: "lastfm" | "listenbrainz" | string;
   isReady(): Promise<boolean>;
   updateNowPlaying(listen: Listen): Promise<void>;
   scrobble(listen: Listen): Promise<void>;

@@ -1,6 +1,7 @@
 import { createRouter, jsonResponse } from "@songloft/plugin-sdk";
 import type { HTTPRequest, HTTPResponse } from "@songloft/plugin-sdk";
 import { LastFmScrobbler } from "./scrobbler";
+import { friendlyListenBrainzError, ListenBrainzScrobbler } from "./scrobbler/listenbrainz";
 import { refreshScrobbler, getScrobbler, getLastPlayCache } from "./engine";
 import {
   appendLog,
@@ -46,6 +47,21 @@ import {
 import { runStatsSync, enqueueFullStatsSync, isStatsSyncBusy, isFullStatsSyncQueued } from "./stats-sync-run";
 import { statsScheduler } from "./stats-schedule";
 import { probeStatsAvailable } from "./stats-client";
+import {
+  normalizeLovedPreferredAccount,
+  normalizeLovedSourceMode,
+  normalizeScrobbleTargets,
+  normalizeStatsPreferredAccount,
+  normalizeStatsSourceMode,
+} from "./accounts";
+import {
+  clearListenBrainzClient,
+  refreshAccountClients,
+  submitListenFanout,
+  submitLoveFanout,
+  summarizeFanout,
+  summarizeFanoutOk,
+} from "./submit";
 import {
   deriveOnlyMiot,
   normalizeScrobbleSources,
@@ -106,6 +122,8 @@ async function buildWritebackStatusPayload(settings: Awaited<ReturnType<typeof l
     }`;
   } else if (runtime.deferReason === "busy") {
     statusLine = "这次没写上：正在同步其它任务，稍后会再试；也可点上方「立即同步」。不要因此关掉开关。";
+  } else if (runtime.deferReason === "stopped") {
+    statusLine = "写回已停止：当前目标暂时无法完成这项操作。可关闭这一项。";
   } else if (runtime.deferReason === "retry" || runtime.queueSize > 0) {
     statusLine = "刚才有改动没写上，正在稍后重试";
   } else if (meta.lastResultOk === false && meta.lastError) {
@@ -114,7 +132,7 @@ async function buildWritebackStatusPayload(settings: Awaited<ReturnType<typeof l
     statusLine =
       `已记下当前喜欢（${new Date(snapshot.ts).toLocaleString()}）· 即时写回可用` +
       // 起点是在 Loved 被截断时记下的：后续完整拉取会表现为「分批补齐历史」，先讲清楚。
-      (snapshot.truncated ? " · 起点不完整（记录时 Last.fm 喜欢已截断），可能分批补齐历史" : "");
+      (snapshot.truncated ? " · 起点不完整（记录时喜欢列表已截断），可能分批补齐历史" : "");
   }
   return {
     playlistSongsChangeSupported: supported,
@@ -156,6 +174,8 @@ router.get("/api/settings", async () => {
     onlyMiot: settings.onlyMiot,
     scrobbleLocal: settings.scrobbleLocal !== false,
     scrobbleNetwork: settings.scrobbleNetwork !== false,
+    skipNetworkWithoutMeta: settings.skipNetworkWithoutMeta !== false,
+    skipNetworkVideo: settings.skipNetworkVideo !== false,
     scrobbleSources: settings.scrobbleSources,
     enabled: settings.enabled,
     needsReconnect: settings.needsReconnect === true,
@@ -174,6 +194,16 @@ router.get("/api/settings", async () => {
     statsScheduleIntervalHours: statsScheduler.getState().intervalHours,
     statsScheduleLastSuccessAt: statsScheduler.getState().lastSuccessAt,
     statsScheduleNextDueAt: statsScheduler.getState().nextDueAt,
+    listenbrainzConnected: !!(settings.listenbrainzToken && settings.listenbrainzUsername),
+    listenbrainzUsername: settings.listenbrainzUsername || "",
+    scrobbleTargets: settings.scrobbleTargets,
+    statsSourceMode: settings.statsSourceMode,
+    statsPreferredAccount: settings.statsPreferredAccount,
+    lovedSourceMode: settings.lovedSourceMode,
+    lovedPreferredAccount: settings.lovedPreferredAccount,
+    listenbrainzLovedSyncEnabled: settings.listenbrainzLovedSyncEnabled === true,
+    lastfmWritebackEnabled: settings.lastfmWritebackEnabled !== false,
+    listenbrainzWritebackEnabled: settings.listenbrainzWritebackEnabled === true,
     status: publicStatus(settings),
   });
 });
@@ -195,6 +225,42 @@ router.post("/api/settings", async (req) => {
   if (typeof body.username === "string") patch.username = body.username.trim();
   if (typeof body.scrobbleLocal === "boolean") patch.scrobbleLocal = body.scrobbleLocal;
   if (typeof body.scrobbleNetwork === "boolean") patch.scrobbleNetwork = body.scrobbleNetwork;
+  if (typeof body.skipNetworkWithoutMeta === "boolean") {
+    patch.skipNetworkWithoutMeta = body.skipNetworkWithoutMeta;
+  }
+  if (typeof body.skipNetworkVideo === "boolean") patch.skipNetworkVideo = body.skipNetworkVideo;
+  if (Array.isArray(body.scrobbleTargets)) {
+    patch.scrobbleTargets = normalizeScrobbleTargets(body.scrobbleTargets);
+  }
+  if (typeof body.statsSourceMode === "string") {
+    patch.statsSourceMode = normalizeStatsSourceMode(body.statsSourceMode);
+  }
+  if (typeof body.statsPreferredAccount === "string") {
+    patch.statsPreferredAccount = normalizeStatsPreferredAccount(body.statsPreferredAccount);
+  }
+  if (typeof body.lovedSourceMode === "string") {
+    patch.lovedSourceMode = normalizeLovedSourceMode(body.lovedSourceMode);
+  }
+  if (typeof body.lovedPreferredAccount === "string") {
+    patch.lovedPreferredAccount = normalizeLovedPreferredAccount(body.lovedPreferredAccount);
+  }
+  if (typeof body.lovedSourceMode === "string" || typeof body.lovedPreferredAccount === "string") {
+    const mode = normalizeLovedSourceMode(
+      (patch.lovedSourceMode as string) ?? cur.lovedSourceMode
+    );
+    const preferred = normalizeLovedPreferredAccount(
+      (patch.lovedPreferredAccount as string) ?? cur.lovedPreferredAccount
+    );
+    patch.listenbrainzLovedSyncEnabled = preferred === "listenbrainz" || mode === "fallback";
+  } else if (typeof body.listenbrainzLovedSyncEnabled === "boolean") {
+    patch.listenbrainzLovedSyncEnabled = body.listenbrainzLovedSyncEnabled;
+  }
+  if (typeof body.lastfmWritebackEnabled === "boolean") {
+    patch.lastfmWritebackEnabled = body.lastfmWritebackEnabled;
+  }
+  if (typeof body.listenbrainzWritebackEnabled === "boolean") {
+    patch.listenbrainzWritebackEnabled = body.listenbrainzWritebackEnabled;
+  }
   if (Array.isArray(body.scrobbleSources)) {
     const sources = normalizeScrobbleSources(body.scrobbleSources);
     patch.scrobbleSources = sources;
@@ -428,7 +494,7 @@ router.post("/api/auth/web/start", async () => {
 router.post("/api/auth/web/finish", async () => {
   const settings = await loadSettings();
   if (!settings.apiKey || !settings.apiSecret || !settings.pendingToken) {
-    return jsonResponse({ ok: false, error: "没有进行中的网页连接，请先点「连接账号」" }, 400);
+    return jsonResponse({ ok: false, error: "没有进行中的网页连接，请先点「连接 Last.fm」" }, 400);
   }
   const client = new LastFmScrobbler({
     apiKey: settings.apiKey,
@@ -459,6 +525,57 @@ router.post("/api/logout", async () => {
   return jsonResponse({ ok: true, status: publicStatus(next), message: statusMessage(next) });
 });
 
+/** Connect ListenBrainz with a user token from listenbrainz.org/settings. Never echo the token. */
+router.post("/api/listenbrainz/connect", async (req) => {
+  const body = readJson(req);
+  const token = typeof body.token === "string" ? body.token.trim() : "";
+  if (!token) {
+    return jsonResponse({ ok: false, error: "请填写 ListenBrainz 用户令牌" }, 400);
+  }
+  const client = new ListenBrainzScrobbler({ token });
+  try {
+    const validated = await client.validateToken(token);
+    if (!validated.valid || !validated.username) {
+      return jsonResponse({ ok: false, error: "ListenBrainz 令牌无效，请重新填写" }, 400);
+    }
+    const next = await saveSettings({
+      listenbrainzToken: token,
+      listenbrainzUsername: validated.username,
+      // Connecting must not auto-check outbound / stats / writeback / schedule.
+    });
+    await refreshAccountClients(next);
+    await appendLog("info", `listenbrainz connected as ${validated.username}`);
+    return jsonResponse({
+      ok: true,
+      username: validated.username,
+      status: publicStatus(next),
+    });
+  } catch (e) {
+    const msg = friendlyListenBrainzError(e);
+    await appendLog("error", `listenbrainz connect failed: ${msg}`);
+    return jsonResponse({ ok: false, error: msg }, 400);
+  }
+});
+
+router.post("/api/listenbrainz/disconnect", async () => {
+  const cur = await loadSettings();
+  const next = await saveSettings({
+    listenbrainzToken: "",
+    listenbrainzUsername: "",
+    lovedSourceMode: "single",
+    lovedPreferredAccount: "lastfm",
+    listenbrainzLovedSyncEnabled: false,
+    lastfmWritebackEnabled: true,
+    listenbrainzWritebackEnabled: false,
+    scrobbleTargets: normalizeScrobbleTargets(
+      cur.scrobbleTargets.filter((t) => t !== "listenbrainz")
+    ),
+  });
+  clearListenBrainzClient();
+  await appendLog("info", "listenbrainz disconnected");
+  return jsonResponse({ ok: true, status: publicStatus(next) });
+});
+
 router.get("/api/log", async () => {
   const log = await loadLog();
   return jsonResponse({ ok: true, log });
@@ -476,27 +593,21 @@ router.post("/api/test/nowplaying", async (req) => {
   const artist = typeof body.artist === "string" ? body.artist : "Songloft Test";
   const title = typeof body.title === "string" ? body.title : "Now Playing Probe";
   await refreshScrobbler();
-  const client = getScrobbler();
-  if (!client || !(await client.isReady())) {
-    return jsonResponse({ ok: false, error: "尚未连接账号：需要应用凭证 + 已连接的账号" }, 400);
+  const fanout = await submitListenFanout("nowplaying", {
+    artist,
+    title,
+    startedAtSec: Math.floor(Date.now() / 1000),
+  });
+  if (!fanout.anyReady) {
+    return jsonResponse({ ok: false, error: "尚未连接账号：请先连接 Last.fm 或 ListenBrainz，并勾选「同时写到」" }, 400);
   }
-  try {
-    await client.updateNowPlaying({
-      artist,
-      title,
-      startedAtSec: Math.floor(Date.now() / 1000),
-    });
-    await appendLog("info", `test nowplaying: ${artist} - ${title}`);
-    return jsonResponse({ ok: true });
-  } catch (e) {
-    if (isInvalidSessionError(e)) {
-      await markSessionInvalid();
-      await refreshScrobbler();
-    }
-    const msg = friendlyLastFmError(e);
-    await appendLog("error", `test nowplaying failed: ${msg}`);
-    return jsonResponse({ ok: false, error: msg }, 400);
+  if (!fanout.anyOk) {
+    const msg = summarizeFanout(fanout.results) || "发送失败";
+    return jsonResponse({ ok: false, error: msg, results: fanout.results }, 400);
   }
+  const okTo = summarizeFanoutOk(fanout.results);
+  await appendLog("info", `test nowplaying → ${okTo}: ${artist} - ${title}`);
+  return jsonResponse({ ok: true, results: fanout.results, okTo });
 });
 
 router.post("/api/test/scrobble", async (req) => {
@@ -504,29 +615,31 @@ router.post("/api/test/scrobble", async (req) => {
   const artist = typeof body.artist === "string" ? body.artist : "Songloft Test";
   const title = typeof body.title === "string" ? body.title : "Scrobble Probe";
   await refreshScrobbler();
-  const client = getScrobbler();
-  if (!client || !(await client.isReady())) {
-    return jsonResponse({ ok: false, error: "尚未连接账号：需要应用凭证 + 已连接的账号" }, 400);
+  const fanout = await submitListenFanout("scrobble", {
+    artist,
+    title,
+    startedAtSec: Math.floor(Date.now() / 1000) - 60,
+  });
+  if (!fanout.anyReady) {
+    return jsonResponse({ ok: false, error: "尚未连接账号：请先连接 Last.fm 或 ListenBrainz，并勾选「同时写到」" }, 400);
   }
-  try {
-    await client.scrobble({
-      artist,
-      title,
-      startedAtSec: Math.floor(Date.now() / 1000) - 60,
-    });
-    await appendScrobbleRecord({ title, artist, ok: true, path: "test", source: "test" });
-    await appendLog("info", `test scrobble: ${artist} - ${title}`);
-    return jsonResponse({ ok: true });
-  } catch (e) {
-    if (isInvalidSessionError(e)) {
-      await markSessionInvalid();
-      await refreshScrobbler();
-    }
-    const msg = friendlyLastFmError(e);
+  if (!fanout.anyOk) {
+    const msg = summarizeFanout(fanout.results) || "发送失败";
     await appendScrobbleRecord({ title, artist, ok: false, reason: msg, path: "test", source: "test" });
-    await appendLog("error", `test scrobble failed: ${msg}`);
-    return jsonResponse({ ok: false, error: msg }, 400);
+    return jsonResponse({ ok: false, error: msg, results: fanout.results }, 400);
   }
+  const okTo = summarizeFanoutOk(fanout.results);
+  const failNote = summarizeFanout(fanout.results);
+  await appendScrobbleRecord({
+    title,
+    artist,
+    ok: true,
+    reason: failNote || undefined,
+    path: "test",
+    source: "test",
+  });
+  await appendLog("info", `test scrobble → ${okTo}: ${artist} - ${title}`);
+  return jsonResponse({ ok: true, results: fanout.results, okTo });
 });
 
 /** Resolve artist/title: body override, else last play cache. */
@@ -558,8 +671,8 @@ async function handleLoveAction(
   }
   const { artist, title } = track;
   await refreshScrobbler();
-  const client = getScrobbler();
-  if (!client || !(await client.isReady())) {
+  const fanout = await submitLoveFanout(kind, artist, title);
+  if (!fanout.anyReady) {
     await appendScrobbleRecord({
       title,
       artist,
@@ -568,49 +681,10 @@ async function handleLoveAction(
       path: kind,
       source: "manual",
     });
-    return jsonResponse({ ok: false, error: "尚未连接账号：需要应用凭证 + 已连接的账号" }, 400);
+    return jsonResponse({ ok: false, error: "尚未连接账号：请先连接 Last.fm 或 ListenBrainz" }, 400);
   }
-  const settings = await loadSettings();
-  const writebackOn = settings.lovedWritebackEnabled === true;
-  try {
-    if (kind === "love") {
-      await client.love(artist, title);
-    } else {
-      await client.unlove(artist, title);
-    }
-    await appendScrobbleRecord({
-      title,
-      artist,
-      ok: true,
-      path: kind,
-      source: "manual",
-    });
-    await appendLog("info", `${kind}: ${artist} - ${title}`);
-    // 诊断红心只写 Last.fm：不改 Songloft「收藏」，也不改写回起点；
-    // 下次对账/覆盖才把这次 Last.fm 变化视为对端变更（那时才可能写进「收藏」）。
-    let snapshotUpdated = false;
-    let snapshotNote = "";
-    if (writebackOn) {
-      const noted = await getWritebackService().noteManualLove({ kind, artist, title });
-      snapshotUpdated = noted.snapshotUpdated;
-      snapshotNote = noted.reason || "";
-    }
-    return jsonResponse({
-      ok: true,
-      artist,
-      title,
-      action: kind,
-      favoriteUpdated: false,
-      favoriteNote: "诊断红心只改 Last.fm，不会改 Songloft「收藏」",
-      snapshotUpdated,
-      snapshotNote,
-    });
-  } catch (e) {
-    if (isInvalidSessionError(e)) {
-      await markSessionInvalid();
-      await refreshScrobbler();
-    }
-    const msg = friendlyLastFmError(e);
+  if (!fanout.anyOk) {
+    const msg = summarizeFanout(fanout.results) || "发送失败";
     await appendScrobbleRecord({
       title,
       artist,
@@ -619,9 +693,42 @@ async function handleLoveAction(
       path: kind,
       source: "manual",
     });
-    await appendLog("error", `${kind} failed: ${msg}`);
-    return jsonResponse({ ok: false, error: msg, artist, title, action: kind }, 400);
+    return jsonResponse({ ok: false, error: msg, artist, title, action: kind, results: fanout.results }, 400);
   }
+  const settings = await loadSettings();
+  const writebackOn = settings.lovedWritebackEnabled === true;
+  const okTo = summarizeFanoutOk(fanout.results);
+  const failNote = summarizeFanout(fanout.results);
+  await appendScrobbleRecord({
+    title,
+    artist,
+    ok: true,
+    reason: failNote || undefined,
+    path: kind,
+    source: "manual",
+  });
+  // 诊断喜欢写到已连接账号，不改 Songloft「收藏」。
+  // 写回开启且 Last.fm 成功时，记下对端变更，供下次对账用。
+  let snapshotUpdated = false;
+  let snapshotNote = "";
+  const lastfmOk = fanout.results.some((r) => r.account === "lastfm" && r.ok);
+  if (writebackOn && lastfmOk) {
+    const noted = await getWritebackService().noteManualLove({ kind, artist, title });
+    snapshotUpdated = noted.snapshotUpdated;
+    snapshotNote = noted.reason || "";
+  }
+  return jsonResponse({
+    ok: true,
+    artist,
+    title,
+    action: kind,
+    results: fanout.results,
+    okTo,
+    favoriteUpdated: false,
+    favoriteNote: "诊断喜欢只改已连接账号，不会改 Songloft「收藏」",
+    snapshotUpdated,
+    snapshotNote,
+  });
 }
 
 router.post("/api/love", async (req) => handleLoveAction(req, "love"));

@@ -4,10 +4,7 @@ import type { Listen } from "./scrobbler";
 import {
   appendLog,
   appendScrobbleRecord,
-  friendlyLastFmError,
-  isInvalidSessionError,
   loadSettings,
-  markSessionInvalid,
   rulesFromSettings,
 } from "./store";
 import {
@@ -16,7 +13,13 @@ import {
   thresholdDelayMs,
   type ScrobbleRuleConfig,
 } from "./rules";
-import { getScrobbleSkipReason } from "./source-filter";
+import { getScrobbleSkipReason, isNetworkSongType } from "./source-filter";
+import {
+  getLastFmClient,
+  refreshAccountClients,
+  submitListenFanout,
+  summarizeFanout,
+} from "./submit";
 
 /** In-flight track state for threshold / dedupe. */
 interface ActivePlay {
@@ -35,7 +38,6 @@ interface ActivePlay {
   scrobbleInflight: Promise<void> | null;
 }
 
-let scrobbler: LastFmScrobbler | null = null;
 const active = new Map<number, ActivePlay>();
 
 /** Latest play cache for manual love/unlove (independent of onlyMiot). */
@@ -64,36 +66,68 @@ function rememberLastPlay(input: { title: string; artist: string; songId?: numbe
 }
 
 export async function refreshScrobbler(): Promise<LastFmScrobbler | null> {
-  const s = await loadSettings();
-  if (!s.apiKey || !s.apiSecret) {
-    scrobbler = null;
-    return null;
-  }
-  scrobbler = new LastFmScrobbler({
-    apiKey: s.apiKey,
-    apiSecret: s.apiSecret,
-    sessionKey: s.sessionKey || undefined,
-    username: s.username || undefined,
-  });
-  return scrobbler;
+  const { lastfm } = await refreshAccountClients();
+  return lastfm;
 }
 
+/** Last.fm client only — loved / writeback / diagnostics stay on Last.fm. */
 export function getScrobbler(): LastFmScrobbler | null {
-  return scrobbler;
+  return getLastFmClient();
 }
 
-async function songMeta(
-  songId: number
-): Promise<{ album?: string; durationSec: number; type?: string }> {
+async function songMeta(songId: number): Promise<{
+  album?: string;
+  durationSec: number;
+  type?: string;
+  artist?: string;
+  isVideo?: boolean;
+  pluginEntryPath?: string;
+  dedupKey?: string;
+  metaReadFailed?: boolean;
+}> {
   try {
-    const song = await songloft.songs.getById(songId);
+    const song = (await songloft.songs.getById(songId)) as {
+      album?: string;
+      duration?: number;
+      type?: string;
+      artist?: string;
+      is_video?: boolean;
+      isVideo?: boolean;
+      plugin_entry_path?: string;
+      pluginEntryPath?: string;
+      dedup_key?: string;
+      dedupKey?: string;
+    } | null;
     const durationSec =
       typeof song?.duration === "number" && song.duration > 0 ? song.duration : 0;
     const type = typeof song?.type === "string" && song.type ? song.type : undefined;
-    return { album: song?.album || undefined, durationSec, type };
+    const artist = typeof song?.artist === "string" ? song.artist : undefined;
+    const isVideo =
+      song?.is_video === true || song?.isVideo === true
+        ? true
+        : song?.is_video === false || song?.isVideo === false
+          ? false
+          : undefined;
+    const pluginEntryPath =
+      (typeof song?.plugin_entry_path === "string" && song.plugin_entry_path) ||
+      (typeof song?.pluginEntryPath === "string" && song.pluginEntryPath) ||
+      undefined;
+    const dedupKey =
+      (typeof song?.dedup_key === "string" && song.dedup_key) ||
+      (typeof song?.dedupKey === "string" && song.dedupKey) ||
+      undefined;
+    return {
+      album: song?.album || undefined,
+      durationSec,
+      type,
+      artist,
+      isVideo,
+      pluginEntryPath,
+      dedupKey,
+    };
   } catch {
-    // No type on failure → content policy fail-open (getScrobbleSkipReason).
-    return { durationSec: 0 };
+    // Read failure → content / fine-filter fail-open.
+    return { durationSec: 0, metaReadFailed: true };
   }
 }
 
@@ -121,14 +155,6 @@ function eventUnixSec(event: PlayEvent): number {
   return ts > 1e12 ? Math.floor(ts / 1000) : Math.floor(ts);
 }
 
-async function handleInvalidSession(err: unknown): Promise<string> {
-  if (isInvalidSessionError(err)) {
-    await markSessionInvalid();
-    await refreshScrobbler();
-  }
-  return friendlyLastFmError(err);
-}
-
 async function doScrobble(
   play: ActivePlay,
   reason: string,
@@ -142,7 +168,8 @@ async function doScrobble(
   }
   const run = (async () => {
     if (play.scrobbled) return;
-    if (!(await refreshScrobbler()) || !(await scrobbler!.isReady())) {
+    const fanout = await submitListenFanout("scrobble", toListen(play));
+    if (!fanout.anyReady) {
       songloft.log.info(`[lastfm] skip scrobble (${reason}): not connected`);
       await appendScrobbleRecord({
         title: play.title,
@@ -155,14 +182,15 @@ async function doScrobble(
       await appendLog("warn", `scrobble skipped (not connected): ${play.artist} - ${play.title}`);
       return;
     }
-    try {
-      await scrobbler!.scrobble(toListen(play));
+    if (fanout.anyOk) {
       play.scrobbled = true;
       clearEarly(play);
+      const failSummary = summarizeFanout(fanout.results);
       await appendScrobbleRecord({
         title: play.title,
         artist: play.artist,
         ok: true,
+        reason: failSummary || undefined,
         source: play.source,
         path: reason,
       });
@@ -171,8 +199,8 @@ async function doScrobble(
         `scrobble: ${play.artist} - ${play.title} (${play.source}, ${reason})`
       );
       songloft.log.info(`[lastfm] scrobble ${play.artist} - ${play.title} (${reason})`);
-    } catch (e) {
-      const msg = await handleInvalidSession(e);
+    } else {
+      const msg = summarizeFanout(fanout.results) || "记录失败";
       await appendScrobbleRecord({
         title: play.title,
         artist: play.artist,
@@ -254,24 +282,33 @@ export async function handlePlayEvent(event: PlayEvent): Promise<void> {
   const settings = await loadSettings();
   if (!settings.enabled) return;
 
-  // Two-axis filter: content (local / network) AND playback source. Sources already
-  // absorb legacy onlyMiot, so do not gate on onlyMiot again.
-  let songType: string | undefined;
-  if (!settings.scrobbleLocal || !settings.scrobbleNetwork) {
-    songType = (await songMeta(songId)).type;
-  }
+  // Content + network fine filter + playback source. Sources absorb legacy onlyMiot.
+  const needMeta =
+    !settings.scrobbleLocal ||
+    !settings.scrobbleNetwork ||
+    settings.skipNetworkWithoutMeta !== false ||
+    settings.skipNetworkVideo !== false;
+  const metaForFilter = needMeta ? await songMeta(songId) : { durationSec: 0 };
+  const songType = metaForFilter.type;
   const skipReason = getScrobbleSkipReason({
     scrobbleLocal: settings.scrobbleLocal,
     scrobbleNetwork: settings.scrobbleNetwork,
     scrobbleSources: settings.scrobbleSources,
     songType,
     playSource: event.source,
+    skipNetworkWithoutMeta: settings.skipNetworkWithoutMeta,
+    skipNetworkVideo: settings.skipNetworkVideo,
+    isVideo: metaForFilter.isVideo,
+    pluginEntryPath: metaForFilter.pluginEntryPath,
+    dedupKey: metaForFilter.dedupKey,
+    metaReadFailed: metaForFilter.metaReadFailed,
   });
   if (skipReason) {
-    songloft.log.info(
+    const level = skipReason.startsWith("未记录：") ? "warn" : "info";
+    songloft.log[level](
       `[lastfm] skip ${event.type}: ${skipReason} ${artist} - ${title} (${source})`
     );
-    await appendLog("info", `skip (${event.type}): ${skipReason} · ${artist} - ${title} (${source})`);
+    await appendLog(level, `skip (${event.type}): ${skipReason} · ${artist} - ${title} (${source})`);
     await appendScrobbleRecord({
       title,
       artist,
@@ -285,9 +322,15 @@ export async function handlePlayEvent(event: PlayEvent): Promise<void> {
 
   const rules = rulesFromSettings(settings);
 
-  if (!(await refreshScrobbler()) || !(await scrobbler!.isReady())) {
+  const clients = await refreshAccountClients(settings);
+  const lastfmReady = !!(clients.lastfm && (await clients.lastfm.isReady()));
+  const lbReady = !!(clients.listenbrainz && (await clients.listenbrainz.isReady()));
+  const targets = settings.scrobbleTargets || ["lastfm"];
+  const anyTargetReady =
+    (targets.includes("lastfm") && lastfmReady) ||
+    (targets.includes("listenbrainz") && lbReady);
+  if (!anyTargetReady) {
     songloft.log.info(`[lastfm] skip ${event.type}: not connected`);
-    // Diagnose "没记上": surface disconnected early-return in 最近记录.
     await appendScrobbleRecord({
       title,
       artist,
@@ -325,16 +368,16 @@ export async function handlePlayEvent(event: PlayEvent): Promise<void> {
       scrobbled: false,
       sawPlay: true,
       earlyTimer: null,
-    scrobbleInflight: null,
+      scrobbleInflight: null,
     };
     active.set(songId, play);
-    try {
-      await scrobbler!.updateNowPlaying(toListen(play));
+    const np = await submitListenFanout("nowplaying", toListen(play));
+    if (np.anyOk) {
       await appendLog("info", `nowplaying: ${artist} - ${title} (${source})`);
       songloft.log.info(`[lastfm] nowplaying ${artist} - ${title}`);
-    } catch (e) {
-      const msg = await handleInvalidSession(e);
-      // Surface nowplaying failures in 最近记录 (scrobble path already recorded).
+    } else {
+      const msg = summarizeFanout(np.results) || "正在播放更新失败";
+      // Now-playing failures are not queued for retry.
       await appendScrobbleRecord({
         title,
         artist,

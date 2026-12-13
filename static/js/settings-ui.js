@@ -25,6 +25,7 @@
   }
 
   const PATH_LABEL = {
+    play: "播放",
     "early-threshold": "提前达标",
     finish: "播完",
     skip: "跳过时达标",
@@ -123,13 +124,22 @@
    * Default preview pins the latest failure at the top when it is not already
    * among the first `previewCount` rows. Already-visible failures are left in place.
    */
+  function isPolicySkipRecord(r) {
+    if (!r || r.ok) return false;
+    const reason = String(r.reason || "");
+    return (
+      /^未勾选/.test(reason) ||
+      /^未记录：/.test(reason)
+    );
+  }
+
   function selectRecentRecords(records, mode, previewCount) {
     const all = Array.isArray(records) ? records : [];
     const count = previewCount == null ? PREVIEW_COUNT : previewCount;
-    if (mode === "failed") return all.filter((r) => !r.ok);
+    if (mode === "failed") return all.filter((r) => !r.ok && !isPolicySkipRecord(r));
     if (mode === "all") return all.slice();
     const preview = all.slice(0, count);
-    const latestFail = all.find((r) => !r.ok);
+    const latestFail = all.find((r) => !r.ok && !isPolicySkipRecord(r));
     if (!latestFail) return preview;
     if (preview.indexOf(latestFail) !== -1) return preview;
     return [latestFail].concat(preview.slice(0, Math.max(0, count - 1)));
@@ -152,24 +162,24 @@
       return "连接已失效，请重新连接账号";
     }
     if (/timeout|timed out|i\/o timeout|context deadline|ETIMEDOUT|deadline exceeded/i.test(s)) {
-      return "连接 Last.fm 超时";
+      return "连接超时";
     }
     if (/no such host|getaddrinfo|ENOTFOUND|DNS|Temporary failure in name resolution/i.test(s)) {
-      return "无法解析 Last.fm 地址，请检查网络";
+      return "无法解析地址，请检查网络";
     }
     if (
       /network is unreachable|no route to host|EHOSTUNREACH|ENETUNREACH|Failed to connect|network error/i.test(s)
     ) {
-      return "无法连接 Last.fm，请检查网络";
+      return "无法连接，请检查网络";
     }
     if (/dial tcp|connection refused|ECONNREFUSED/i.test(s)) {
-      return "无法连接 Last.fm，请检查网络";
+      return "无法连接，请检查网络";
     }
     if (/EOF|ECONNRESET|connection reset|wsarecv|wsasend|connection was aborted/i.test(s)) {
-      return "与 Last.fm 的连接已中断";
+      return "连接已中断";
     }
     if (/certificate|x509|TLS handshake|SSL/i.test(s)) {
-      return "连接 Last.fm 的安全证书异常";
+      return "连接的安全证书异常";
     }
     return s;
   }
@@ -268,12 +278,18 @@
     const supported = s.hostSupported !== false;
     const merge = !!s.savedWritebackEnabled && savedTarget === "favorites" && supported;
     if (formTarget === "playlist") {
-      return "仅单向同步；该歌单的改动不会写回 Last.fm。";
+      return "自定义歌单只单向同步。";
     }
     if (merge) {
-      return "双向同步已开启：同步会互相补上起点之后两边新增和取消的喜欢，不再整单覆盖收藏。";
+      return "双向同步：补两边起点之后的改动。";
     }
-    return "同步会用 Last.fm 的喜欢列表覆盖所选目标，不会把目标中的改动写回 Last.fm。";
+    return "";
+  }
+
+  /** Match friendly or raw Last.fm Pro / error 33 copy (no upgrade guidance). */
+  function isProCapabilityMessage(raw) {
+    const s = String(raw || "");
+    return /暂时无法完成这项操作|error\s*33\b|Subscribers Only|Last\.?fm\s+Pro/i.test(s);
   }
 
   function formatWritebackStatus(state) {
@@ -311,14 +327,30 @@
         canDisable: true,
       };
     }
+    if (s.deferStopped) {
+      return {
+        line: "写回已停止：当前目标暂时无法完成这项操作。可关闭这一项。",
+        canEnable: true,
+        canDisable: true,
+        proRequired: true,
+      };
+    }
     if (s.deferRetry) {
       return { line: "刚才有改动没写上，正在稍后重试", canEnable: true, canDisable: true };
     }
     if (s.lastResultOk === false && s.lastError) {
-      return { line: "写回失败：" + s.lastError, canEnable: true, canDisable: true };
+      const pro = isProCapabilityMessage(s.lastError);
+      return {
+        line: pro
+          ? "写回已停止：当前目标暂时无法完成这项操作。可关闭这一项。"
+          : "写回失败：" + s.lastError,
+        canEnable: true,
+        canDisable: true,
+        proRequired: pro,
+      };
     }
     let line = "已开启 · 同步起点：" + formatDateTime(s.baselineAt);
-    if (s.truncated) line += " · 起点不完整（记录时 Last.fm 喜欢已截断），可能分批补齐历史";
+    if (s.truncated) line += " · 起点不完整（记录时喜欢列表已截断），可能分批补齐历史";
     return { line: line, canEnable: true, canDisable: true };
   }
 
@@ -332,7 +364,7 @@
   function formatLovedCurrentTarget(saved) {
     const s = saved || {};
     const targetText =
-      s.target === "playlist" ? "自定义歌单「" + (s.name || "Last.fm Loved") + "」" : "Songloft 收藏";
+      s.target === "playlist" ? "自定义歌单「" + (s.name || "Loved Tracks") + "」" : "Songloft 收藏";
     return "当前目标：" + targetText;
   }
 
@@ -359,6 +391,7 @@
     canRunStatsSync: canRunStatsSync,
     lovedModeHint: lovedModeHint,
     formatWritebackStatus: formatWritebackStatus,
+    isProCapabilityMessage: isProCapabilityMessage,
     scheduleNextLine: scheduleNextLine,
     formatLovedCurrentTarget: formatLovedCurrentTarget,
     sameSnapshot: sameSnapshot,

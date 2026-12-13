@@ -10,8 +10,20 @@ import {
   sourcesFromLegacyOnlyMiot,
   type ScrobblePlaySource,
 } from "./source-filter";
+import {
+  lovedSourceFromLegacy,
+  normalizeLovedPreferredAccount,
+  normalizeLovedSourceMode,
+  normalizeScrobbleTargets,
+  normalizeStatsPreferredAccount,
+  normalizeStatsSourceMode,
+  type AccountId,
+  type LovedSourceMode,
+  type StatsSourceMode,
+} from "./accounts";
 
 export type LovedSyncTarget = "favorites" | "playlist";
+export type { AccountId, StatsSourceMode };
 
 /** Missing / unknown values resolve to favorites. */
 export function normalizeLovedSyncTarget(v: unknown): LovedSyncTarget {
@@ -36,6 +48,17 @@ export interface PluginSettings {
    * Default true. Missing values are treated as true; an explicit false is kept.
    */
   scrobbleNetwork: boolean;
+  /**
+   * Under「网络音乐」: skip podcast / audiobook via plugin_entry_path / dedup_key.
+   * Default true. Key name kept for storage compat (not “empty artist”).
+   * Missing values are treated as true; an explicit false is kept.
+   */
+  skipNetworkWithoutMeta: boolean;
+  /**
+   * Under「网络音乐」: skip network plays marked is_video. Default true.
+   * Missing values are treated as true; an explicit false is kept.
+   */
+  skipNetworkVideo: boolean;
   /** Playback sources to record. Default both miot and songloft-player. */
   scrobbleSources: ScrobblePlaySource[];
   enabled: boolean;
@@ -50,12 +73,35 @@ export interface PluginSettings {
   delayMaxSec: number;
   /** Loved sync destination. Missing / unknown → favorites (built-in 收藏). */
   lovedSyncTarget: LovedSyncTarget;
-  /** Custom playlist name when lovedSyncTarget is "playlist". Empty → "Last.fm Loved". */
+  /** Custom playlist name when lovedSyncTarget is "playlist". Empty → "Loved Tracks". */
   lovedPlaylistName: string;
-  /** 收藏变更 → Last.fm love/unlove 写回。独立开关，默认关闭。 */
+  /** 收藏变更 → 已勾选账号 love/unlove 写回。独立开关，默认关闭。 */
   lovedWritebackEnabled: boolean;
   /** Max recent tracks per stats sync (1..1000, default 500). */
   statsSyncHardCap: number;
+  /** ListenBrainz user token (never echoed to UI). */
+  listenbrainzToken: string;
+  /** Username returned by validate-token. */
+  listenbrainzUsername: string;
+  /** Outbound scrobble / now-playing targets. Default ["lastfm"]. */
+  scrobbleTargets: AccountId[];
+  /** Stats pull mode: single account or ordered fallback. */
+  statsSourceMode: StatsSourceMode;
+  /** Preferred / sole stats account. */
+  statsPreferredAccount: AccountId;
+  /** Loved pull mode: single account or ordered fallback. */
+  lovedSourceMode: LovedSourceMode;
+  /** Preferred / sole loved-pull account. */
+  lovedPreferredAccount: AccountId;
+  /**
+   * Legacy: true when loved sync may also use ListenBrainz.
+   * Derived from lovedSourceMode / preferred; kept for older UI/status.
+   */
+  listenbrainzLovedSyncEnabled: boolean;
+  /** When write-back is on: also (or only) write to Last.fm. Default true. */
+  lastfmWritebackEnabled: boolean;
+  /** When write-back is on: write favorites changes to ListenBrainz. Default false. */
+  listenbrainzWritebackEnabled: boolean;
 }
 
 const SETTINGS_KEY = "settings";
@@ -73,6 +119,8 @@ const DEFAULTS: PluginSettings = {
   onlyMiot: false,
   scrobbleLocal: true,
   scrobbleNetwork: true,
+  skipNetworkWithoutMeta: true,
+  skipNetworkVideo: true,
   scrobbleSources: ["miot", "songloft-player"],
   enabled: true,
   pendingToken: "",
@@ -81,9 +129,19 @@ const DEFAULTS: PluginSettings = {
   delayPercent: 50,
   delayMaxSec: 240,
   lovedSyncTarget: "favorites",
-  lovedPlaylistName: "Last.fm Loved",
+  lovedPlaylistName: "Loved Tracks",
   lovedWritebackEnabled: false,
   statsSyncHardCap: STATS_SYNC_DEFAULT_HARD_CAP,
+  listenbrainzToken: "",
+  listenbrainzUsername: "",
+  scrobbleTargets: ["lastfm"],
+  statsSourceMode: "single",
+  statsPreferredAccount: "lastfm",
+  lovedSourceMode: "single",
+  lovedPreferredAccount: "lastfm",
+  listenbrainzLovedSyncEnabled: false,
+  lastfmWritebackEnabled: true,
+  listenbrainzWritebackEnabled: false,
 };
 
 function asObject(raw: unknown): Record<string, unknown> {
@@ -119,6 +177,8 @@ export async function loadSettings(): Promise<PluginSettings> {
       username: typeof data.username === "string" ? data.username : "",
       scrobbleLocal: data.scrobbleLocal !== false,
       scrobbleNetwork: data.scrobbleNetwork !== false,
+      skipNetworkWithoutMeta: data.skipNetworkWithoutMeta !== false,
+      skipNetworkVideo: data.skipNetworkVideo !== false,
       scrobbleSources,
       onlyMiot: deriveOnlyMiot(scrobbleSources),
       enabled: data.enabled !== false,
@@ -134,6 +194,28 @@ export async function loadSettings(): Promise<PluginSettings> {
       statsSyncHardCap: normalizeHardCap(
         data.statsSyncHardCap !== undefined ? data.statsSyncHardCap : DEFAULTS.statsSyncHardCap
       ),
+      listenbrainzToken: typeof data.listenbrainzToken === "string" ? data.listenbrainzToken : "",
+      listenbrainzUsername:
+        typeof data.listenbrainzUsername === "string" ? data.listenbrainzUsername : "",
+      scrobbleTargets: normalizeScrobbleTargets(data.scrobbleTargets),
+      statsSourceMode: normalizeStatsSourceMode(data.statsSourceMode),
+      statsPreferredAccount: normalizeStatsPreferredAccount(data.statsPreferredAccount),
+      ...(() => {
+        const lovedSrc = lovedSourceFromLegacy({
+          mode: data.lovedSourceMode,
+          preferred: data.lovedPreferredAccount,
+          listenbrainzLovedSyncEnabled: data.listenbrainzLovedSyncEnabled,
+        });
+        return {
+          lovedSourceMode: lovedSrc.mode,
+          lovedPreferredAccount: lovedSrc.preferred,
+          listenbrainzLovedSyncEnabled:
+            lovedSrc.preferred === "listenbrainz" || lovedSrc.mode === "fallback",
+        };
+      })(),
+      // Legacy write-back always hit Last.fm; missing key → true.
+      lastfmWritebackEnabled: data.lastfmWritebackEnabled !== false,
+      listenbrainzWritebackEnabled: data.listenbrainzWritebackEnabled === true,
     };
   } catch {
     return { ...DEFAULTS };
@@ -238,6 +320,7 @@ export function stripSecrets(raw: string): string {
 
 export function publicStatus(settings: PluginSettings) {
   const authorized = !!(settings.apiKey && settings.apiSecret && settings.sessionKey);
+  const listenbrainzConnected = !!(settings.listenbrainzToken && settings.listenbrainzUsername);
   return {
     configured: !!(settings.apiKey && settings.apiSecret),
     authorized,
@@ -246,6 +329,8 @@ export function publicStatus(settings: PluginSettings) {
     onlyMiot: settings.onlyMiot,
     scrobbleLocal: settings.scrobbleLocal,
     scrobbleNetwork: settings.scrobbleNetwork,
+    skipNetworkWithoutMeta: settings.skipNetworkWithoutMeta !== false,
+    skipNetworkVideo: settings.skipNetworkVideo !== false,
     scrobbleSources: settings.scrobbleSources,
     enabled: settings.enabled,
     hasApiKey: !!settings.apiKey,
@@ -255,6 +340,16 @@ export function publicStatus(settings: PluginSettings) {
     delayPercent: settings.delayPercent,
     delayMaxSec: settings.delayMaxSec,
     lovedWritebackEnabled: settings.lovedWritebackEnabled === true,
+    listenbrainzConnected,
+    listenbrainzUsername: listenbrainzConnected ? settings.listenbrainzUsername : "",
+    scrobbleTargets: settings.scrobbleTargets,
+    statsSourceMode: settings.statsSourceMode,
+    statsPreferredAccount: settings.statsPreferredAccount,
+    lovedSourceMode: settings.lovedSourceMode,
+    lovedPreferredAccount: settings.lovedPreferredAccount,
+    listenbrainzLovedSyncEnabled: settings.listenbrainzLovedSyncEnabled === true,
+    lastfmWritebackEnabled: settings.lastfmWritebackEnabled !== false,
+    listenbrainzWritebackEnabled: settings.listenbrainzWritebackEnabled === true,
   };
 }
 
@@ -277,6 +372,9 @@ export function friendlyLastFmError(err: unknown): string {
   }
   if (/Invalid API key|error\s*10\b/i.test(s)) {
     return "应用凭证无效，请检查 API Key / Secret";
+  }
+  if (/error\s*33\b|Subscribers Only|requires?\s+(a\s+)?Last\.?fm\s+Pro|Last\.?fm\s+Pro\s+only/i.test(s)) {
+    return "Last.fm 暂时无法完成这项操作";
   }
   if (/rate limit|error\s*29\b/i.test(s)) {
     return "Last.fm 限流，请稍后再试";
@@ -612,7 +710,7 @@ export async function saveLovedSchedule(
 }
 
 
-/** Last successful/failed Last.fm → stats sync summary (settings page). */
+/** Last successful/failed recent-tracks → stats sync summary (settings page). */
 export interface StatsSyncStored {
   ts: number;
   ok: boolean;
@@ -624,6 +722,10 @@ export interface StatsSyncStored {
   unmatched: number;
   truncated?: boolean;
   watermarkUts: number;
+  /** Per-account watermarks so fallback / switch does not cross-pollute. */
+  watermarksByAccount?: Partial<Record<AccountId, number>>;
+  /** Which account supplied this run. */
+  accountId?: AccountId;
   nearWindowStrategy: string;
   hardCap: number;
   reason?: string;
@@ -653,6 +755,18 @@ export async function loadStatsSyncState(): Promise<StatsSyncStored | null> {
           : NEAR_WINDOW_STRATEGY,
       hardCap: normalizeHardCap(data.hardCap),
     };
+    if (data.accountId === "lastfm" || data.accountId === "listenbrainz") {
+      out.accountId = data.accountId;
+    }
+    if (data.watermarksByAccount && typeof data.watermarksByAccount === "object") {
+      const map: Partial<Record<AccountId, number>> = {};
+      const rawMap = data.watermarksByAccount as Record<string, unknown>;
+      if (typeof rawMap.lastfm === "number") map.lastfm = Math.max(0, Math.floor(rawMap.lastfm));
+      if (typeof rawMap.listenbrainz === "number") {
+        map.listenbrainz = Math.max(0, Math.floor(rawMap.listenbrainz));
+      }
+      out.watermarksByAccount = map;
+    }
     if (data.truncated === true) out.truncated = true;
     if (typeof data.reason === "string" && data.reason) {
       out.reason = sanitizeReason(data.reason);
@@ -690,6 +804,12 @@ export async function saveStatsSyncState(result: StatsSyncStored): Promise<Stats
     nearWindowStrategy: result.nearWindowStrategy || NEAR_WINDOW_STRATEGY,
     hardCap: normalizeHardCap(result.hardCap),
   };
+  if (result.accountId === "lastfm" || result.accountId === "listenbrainz") {
+    toStore.accountId = result.accountId;
+  }
+  if (result.watermarksByAccount) {
+    toStore.watermarksByAccount = { ...result.watermarksByAccount };
+  }
   if (result.truncated) toStore.truncated = true;
   if (result.reason) toStore.reason = sanitizeReason(result.reason);
   if (result.unmatchedSamples?.length) {

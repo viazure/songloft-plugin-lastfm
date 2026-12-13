@@ -58,6 +58,7 @@ describe("labels", () => {
   });
 
   it("uses 喜欢 / 收藏 terminology in path labels", () => {
+    expect(pathLabel("play")).toBe("播放");
     expect(pathLabel("love")).toBe("喜欢");
     expect(pathLabel("unlove")).toBe("取消喜欢");
     expect(pathLabel("loved_playlist_sync")).toBe("喜欢同步");
@@ -74,12 +75,12 @@ describe("friendlyLogMessage", () => {
   it("turns network stack traces into short Chinese reasons", () => {
     const dial =
       'Error: Post "https://ws.audioscrobbler.com/2.0/": dial tcp: lookup ws.audioscrobbler.com: i/o timeout';
-    expect(friendlyLogMessage(dial)).toBe("连接 Last.fm 超时");
+    expect(friendlyLogMessage(dial)).toBe("连接超时");
     expect(isHumanizedMessage(dial)).toBe(true);
     expect(friendlyLogMessage("dial tcp 1.2.3.4:443: connect: connection refused")).toBe(
-      "无法连接 Last.fm，请检查网络"
+      "无法连接，请检查网络"
     );
-    expect(friendlyLogMessage("no such host")).toBe("无法解析 Last.fm 地址，请检查网络");
+    expect(friendlyLogMessage("no such host")).toBe("无法解析地址，请检查网络");
   });
 });
 
@@ -107,7 +108,7 @@ describe("loved / stats result display", () => {
       reason: "dial tcp: i/o timeout",
     };
     const view = formatLovedOutcome(last);
-    expect(view.outcome).toBe("失败：连接 Last.fm 超时");
+    expect(view.outcome).toBe("失败：连接超时");
     expect(view.stats).toBe("喜欢 10 首 · 已匹配 8 首 · 未匹配 2 首");
   });
 
@@ -167,7 +168,7 @@ describe("loved mode hint", () => {
         formTarget: "favorites",
         hostSupported: true,
       })
-    ).toContain("双向同步已开启");
+    ).toBe("双向同步：补两边起点之后的改动。");
     expect(
       lovedModeHint({
         savedWritebackEnabled: false,
@@ -175,7 +176,7 @@ describe("loved mode hint", () => {
         formTarget: "favorites",
         hostSupported: true,
       })
-    ).toContain("不会把目标中的改动写回 Last.fm");
+    ).toBe("");
     expect(
       lovedModeHint({
         savedWritebackEnabled: true,
@@ -183,7 +184,7 @@ describe("loved mode hint", () => {
         formTarget: "playlist",
         hostSupported: true,
       })
-    ).toBe("仅单向同步；该歌单的改动不会写回 Last.fm。");
+    ).toBe("自定义歌单只单向同步。");
   });
 
   it("does not treat an unsaved write-back checkbox as already bidirectional", () => {
@@ -193,7 +194,7 @@ describe("loved mode hint", () => {
       formTarget: "favorites",
       hostSupported: true,
     });
-    expect(hint).not.toContain("双向同步已开启");
+    expect(hint).toBe("");
   });
 });
 
@@ -224,6 +225,19 @@ describe("writeback status", () => {
     });
     expect(view.line).toContain("立即同步喜欢");
     expect(view.line).not.toMatch(/「立即同步」/);
+  });
+
+  it("marks Pro/error 33 as stopped with close-this-item copy", () => {
+    const view = formatWritebackStatus({
+      supported: true,
+      enabled: true,
+      baselineAt: new Date(2026, 10, 13, 7, 44).getTime(),
+      deferStopped: true,
+    });
+    expect(view.line).toContain("写回已停止");
+    expect(view.line).toContain("可关闭这一项");
+    expect(view.line).not.toMatch(/稍后重试/);
+    expect(view.proRequired).toBe(true);
   });
 });
 
@@ -265,8 +279,8 @@ describe("recent record titles and meta", () => {
 
   it("uses the custom playlist name in the loved-sync title", () => {
     expect(
-      formatRecentTitle({ path: "loved_playlist_sync", artist: "playlist", title: "Last.fm Loved" })
-    ).toBe("喜欢同步 → Last.fm Loved");
+      formatRecentTitle({ path: "loved_playlist_sync", artist: "playlist", title: "Loved Tracks" })
+    ).toBe("喜欢同步 → Loved Tracks");
   });
 
   it("drops the writeback English source tag beside 收藏写回", () => {
@@ -328,6 +342,23 @@ describe("selectRecentRecords", () => {
     expect(selectRecentRecords(all, "all")).toEqual(all);
     expect(selectRecentRecords(all, "failed")).toEqual([fail]);
   });
+
+  it("excludes policy skips from failed view and does not pin them as the latest failure", () => {
+    const skip = {
+      id: "skip",
+      ok: false,
+      path: "finish",
+      title: "播客",
+      artist: "",
+      reason: "未记录：没有音乐元数据",
+    };
+    const hard = rec("hard", false);
+    const all = [rec("s1", true), skip, rec("s2", true), rec("s3", true), rec("s4", true), hard];
+    expect(selectRecentRecords(all, "failed")).toEqual([hard]);
+    const preview = selectRecentRecords(all, "preview");
+    expect(preview[0]).toBe(hard);
+    expect(preview[0]).not.toBe(skip);
+  });
 });
 
 describe("text wrap strategy", () => {
@@ -361,9 +392,14 @@ describe("Last.fm brand colors", () => {
     expect(secondaryBlock).toContain("background: Canvas");
     expect(secondaryBlock).not.toContain("var(--lastfm-primary)");
     const dangerBlock = html.split("button.danger {")[1].split("button:disabled")[0];
-    expect(dangerBlock).toContain("#b00020");
+    expect(html).toContain("--danger: var(--md-error, #b00020)");
+    expect(dangerBlock).toContain("var(--danger)");
     expect(dangerBlock).toContain("background: Canvas");
     expect(dangerBlock).not.toContain("var(--lastfm-primary)");
+    // Page follows Songloft --md-surface; light cards stay white (container-lowest).
+    expect(html).toContain("--canvas: var(--md-surface, Canvas)");
+    expect(html).toContain("--card: var(--md-surface-container-lowest, #ffffff)");
+    expect(html).toContain('html[data-theme="dark"]');
   });
 });
 

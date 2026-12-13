@@ -1,4 +1,4 @@
-/** Last.fm Loved → Songloft 红心（收藏）或自定义普通歌单。覆盖写入（可受空/截断保护）。 */
+/** Loved tracks → Songloft 红心（收藏）或自定义普通歌单。覆盖写入（可受空/截断保护）。 */
 
 import { LastFmScrobbler } from "./scrobbler";
 import { matchLovedTracks, type LibrarySongRef } from "./match";
@@ -6,7 +6,7 @@ import { favoritesEchoSuppressor } from "./echo";
 import { isLovedListUnsafe } from "./writeback-merge";
 
 /** Default custom-playlist name when lovedPlaylistName is empty. */
-export const LOVED_PLAYLIST_NAME = "Last.fm Loved";
+export const LOVED_PLAYLIST_NAME = "Loved Tracks";
 
 /** Trim; empty / whitespace-only → default. Never returns empty string. */
 export function resolveLovedPlaylistName(raw?: string | null): string {

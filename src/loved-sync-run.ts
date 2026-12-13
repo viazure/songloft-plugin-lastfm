@@ -1,5 +1,10 @@
 /** Shared Loved → Songloft 红心（收藏） sync runner (manual + scheduled). */
 
+import {
+  lovedAccountOrder,
+  shouldAdvanceLovedFallback,
+  type AccountId,
+} from "./accounts";
 import { getScrobbler, refreshScrobbler } from "./engine";
 import { LastFmScrobbler } from "./scrobbler";
 import {
@@ -7,12 +12,19 @@ import {
   syncLovedToPlaylist,
   FAVORITES_PLAYLIST_NAME,
   LOVED_HARD_CAP,
+  listAllLibrarySongs,
   resolveLovedPlaylistName,
+  upsertLovedPlaylist,
+  writeFavoritesPlaylist,
+  findBuiltInFavorites,
   type LovedPlaylistSyncResult,
 } from "./loved-playlist";
 import { lovedScheduler } from "./loved-schedule";
 import { isFullStatsSyncQueued } from "./stats-sync-run";
 import { getWritebackService, syncWritebackSubscription } from "./writeback-service";
+import { matchLovedTracks } from "./match";
+import { friendlyListenBrainzError } from "./scrobbler/listenbrainz";
+import { getListenBrainzClient, refreshAccountClients } from "./submit";
 import {
   appendLog,
   appendScrobbleRecord,
@@ -24,7 +36,87 @@ import {
   normalizeLovedSyncTarget,
   saveLovedPlaylistSync,
   type LovedPlaylistSyncStored,
+  type LovedSyncTarget,
+  type PluginSettings,
 } from "./store";
+
+/** P2: pull ListenBrainz score=1 loves and add matches only (never delete). */
+async function syncListenBrainzLovesAddOnly(opts: {
+  target: LovedSyncTarget;
+  playlistName: string;
+  playlistId?: number;
+}): Promise<LovedPlaylistSyncResult> {
+  const settings = await loadSettings();
+  await refreshAccountClients(settings);
+  const lb = getListenBrainzClient();
+  const destTitle =
+    opts.target === "playlist"
+      ? resolveLovedPlaylistName(opts.playlistName)
+      : FAVORITES_PLAYLIST_NAME;
+  const ts = Date.now();
+  if (!lb || !(await lb.isReady()) || !settings.listenbrainzUsername) {
+    return {
+      ok: false,
+      ts,
+      loved: 0,
+      matched: 0,
+      unmatched: 0,
+      reason: "ListenBrainz 未连接",
+      playlistName: destTitle,
+    };
+  }
+  const loved = await lb.getLovedFeedback({
+    username: settings.listenbrainzUsername,
+    hardCap: LOVED_HARD_CAP,
+  });
+  // Empty list: do not guess empty-vs-failure — add-only / no removals.
+  const usable = loved.tracks.filter((t) => t.artist.trim() && t.title.trim());
+  const library = await listAllLibrarySongs(songloft.songs);
+  const matched = matchLovedTracks(
+    usable.map((t) => ({ artist: t.artist, title: t.title, mbid: t.recordingMbid })),
+    library
+  );
+  let playlistId = opts.playlistId || 0;
+  let created = false;
+  if (matched.matchedIds.length) {
+    if (opts.target === "favorites") {
+      const fav = await findBuiltInFavorites(songloft.playlists);
+      playlistId = opts.playlistId || fav?.id || 0;
+      if (playlistId) {
+        await writeFavoritesPlaylist(songloft.playlists, matched.matchedIds, playlistId, {
+          allowRemove: false,
+        });
+      }
+    } else {
+      const up = await upsertLovedPlaylist(
+        songloft.playlists,
+        matched.matchedIds,
+        resolveLovedPlaylistName(opts.playlistName),
+        { allowRemove: false }
+      );
+      playlistId = up.playlistId;
+      created = up.created;
+    }
+  }
+  const incomplete = !loved.complete || loved.truncated;
+  const incompleteNote = incomplete ? "列表不完整仅补齐" : "";
+  return {
+    ok: true,
+    ts,
+    loved: usable.length,
+    matched: matched.matchedIds.length,
+    unmatched: Math.max(0, usable.length - matched.matchedIds.length),
+    truncated: loved.truncated || !loved.complete,
+    playlistId,
+    playlistIdChanged: false,
+    created,
+    unmatchedSamples: matched.unmatchedSamples,
+    playlistName: destTitle,
+    targetChanged: false,
+    reason: incompleteNote,
+    removalsSuppressed: true,
+  };
+}
 
 export type LovedSyncSource = "manual" | "scheduled";
 
@@ -122,50 +214,32 @@ export interface LovedSyncRunSkipped {
 
 export type LovedSyncRunResult = LovedSyncRunOk | LovedSyncRunFail | LovedSyncRunSkipped;
 
-async function executeLovedPlaylistSync(source: LovedSyncSource): Promise<LovedSyncRunOk | LovedSyncRunFail> {
-  await refreshScrobbler();
-  const settings = await loadSettings();
-  const target = normalizeLovedSyncTarget(settings.lovedSyncTarget);
-  const destTitle =
-    target === "playlist"
-      ? resolveLovedPlaylistName(settings.lovedPlaylistName)
-      : FAVORITES_PLAYLIST_NAME;
+async function runLovedFromLastfm(
+  settings: PluginSettings,
+  target: LovedSyncTarget,
+  destTitle: string
+): Promise<LovedPlaylistSyncResult> {
   const client = getScrobbler();
   if (!client || !(await client.isReady()) || !settings.username) {
-    const reason = !settings.username
-      ? "尚未连接账号（缺少用户名）"
-      : "尚未连接账号：需要应用凭证 + 已连接的账号";
-    const fail = {
+    return {
+      ok: false,
       ts: Date.now(),
-      ok: false as const,
       loved: 0,
       matched: 0,
       unmatched: 0,
-      reason,
+      reason: !settings.username
+        ? "Last.fm 未连接（缺少用户名）"
+        : "Last.fm 未连接：需要应用凭证 + 已连接的账号",
       playlistName: destTitle,
     };
-    await saveLovedPlaylistSync(fail);
-    await appendScrobbleRecord({
-      title: destTitle,
-      artist: "playlist",
-      ok: false,
-      reason,
-      path: "loved_playlist_sync",
-      source,
-    });
-    return {
-      ok: false,
-      error: reason,
-      last: fail,
-      summary: formatLovedSyncSummary(fail),
-      source,
-      httpStatus: 400,
-    };
   }
-
   const previous = await loadLovedPlaylistSync();
-  const useMerge = shouldUseWritebackMerge({ target, writebackEnabled: settings.lovedWritebackEnabled });
-  const result: LovedPlaylistSyncResult = useMerge
+  // Merge only when Last.fm is the active pull path and write-back targets Last.fm.
+  const useMerge = shouldUseWritebackMerge({
+    target,
+    writebackEnabled: settings.lovedWritebackEnabled && settings.lastfmWritebackEnabled !== false,
+  });
+  return useMerge
     ? await syncLovedWithWriteback(client, settings.username)
     : await syncLovedToPlaylist({
         scrobbler: client,
@@ -176,14 +250,87 @@ async function executeLovedPlaylistSync(source: LovedSyncSource): Promise<LovedS
         playlistName: settings.lovedPlaylistName,
         previousPlaylistName: previous?.playlistName,
       });
+}
 
-  if (!result.ok) {
+async function executeLovedPlaylistSync(source: LovedSyncSource): Promise<LovedSyncRunOk | LovedSyncRunFail> {
+  await refreshScrobbler();
+  const settings = await loadSettings();
+  const target = normalizeLovedSyncTarget(settings.lovedSyncTarget);
+  const destTitle =
+    target === "playlist"
+      ? resolveLovedPlaylistName(settings.lovedPlaylistName)
+      : FAVORITES_PLAYLIST_NAME;
+  const order = lovedAccountOrder({
+    mode: settings.lovedSourceMode || "single",
+    preferred: settings.lovedPreferredAccount || "lastfm",
+  });
+
+  let result: LovedPlaylistSyncResult | null = null;
+  let used: AccountId | null = null;
+  let lastFailReason = "";
+
+  for (const account of order) {
+    try {
+      if (account === "lastfm") {
+        result = await runLovedFromLastfm(settings, target, destTitle);
+      } else {
+        result = await syncListenBrainzLovesAddOnly({
+          target,
+          playlistName: settings.lovedPlaylistName,
+        });
+      }
+    } catch (e) {
+      result = {
+        ok: false,
+        ts: Date.now(),
+        loved: 0,
+        matched: 0,
+        unmatched: 0,
+        reason:
+          account === "listenbrainz" ? friendlyListenBrainzError(e) : friendlyLastFmError(e),
+        playlistName: destTitle,
+      };
+    }
+
+    if (result.ok) {
+      used = account;
+      break;
+    }
+
+    lastFailReason =
+      account === "listenbrainz"
+        ? friendlyListenBrainzError(result.reason)
+        : friendlyLastFmError(result.reason);
+
     if (isInvalidSessionError(result.reason)) {
       await markSessionInvalid();
       await refreshScrobbler();
     }
-    const reason = friendlyLastFmError(result.reason);
-    const stored = await saveLovedPlaylistSync({ ...result, reason });
+
+    const advance = shouldAdvanceLovedFallback({
+      mode: settings.lovedSourceMode || "single",
+      account,
+      reason: result.reason || lastFailReason,
+    });
+    if (!advance) break;
+    await appendLog(
+      "warn",
+      `loved sync ${account} unavailable (${lastFailReason}); trying next source`
+    );
+  }
+
+  if (!result || !result.ok || !used) {
+    const reason = lastFailReason || result?.reason || "喜欢同步失败";
+    const fail = {
+      ts: Date.now(),
+      ok: false as const,
+      loved: result?.loved || 0,
+      matched: result?.matched || 0,
+      unmatched: result?.unmatched || 0,
+      reason,
+      playlistName: destTitle,
+    };
+    const stored = await saveLovedPlaylistSync(fail);
     await appendScrobbleRecord({
       title: destTitle,
       artist: "playlist",
@@ -203,8 +350,12 @@ async function executeLovedPlaylistSync(source: LovedSyncSource): Promise<LovedS
     };
   }
 
+  const accountLabel = used === "lastfm" ? "Last.fm" : "ListenBrainz";
   const summaryBits = `loved ${result.loved} · 对上 ${result.matched} · 没对上 ${result.unmatched}`;
   const truncNote = result.truncated ? " · truncated@1000" : "";
+  const reasonLine = [`来源 ${accountLabel}`, summaryBits + truncNote, result.reason]
+    .filter(Boolean)
+    .join(" · ");
   const stored = await saveLovedPlaylistSync({
     ts: result.ts,
     ok: true,
@@ -216,13 +367,13 @@ async function executeLovedPlaylistSync(source: LovedSyncSource): Promise<LovedS
     playlistIdChanged: result.playlistIdChanged,
     unmatchedSamples: result.unmatchedSamples,
     playlistName: result.playlistName,
-    reason: [summaryBits + truncNote, result.reason].filter(Boolean).join(" · "),
+    reason: reasonLine,
   });
   await appendScrobbleRecord({
     title: result.playlistName,
     artist: "playlist",
     ok: true,
-    reason: [summaryBits + truncNote, result.reason].filter(Boolean).join(" · "),
+    reason: reasonLine,
     path: "loved_playlist_sync",
     source,
   });
@@ -235,17 +386,17 @@ async function executeLovedPlaylistSync(source: LovedSyncSource): Promise<LovedS
   }
   await appendLog(
     "info",
-    `loved playlist sync ok (${source}): ${summaryBits}${truncNote} id=${result.playlistId}`
+    `loved playlist sync ok (${source}/${used}): ${summaryBits}${truncNote} id=${result.playlistId}`
   );
   return {
     ok: true,
     last: stored,
     summary: formatLovedSyncSummary(stored),
-    playlistId: result.playlistId,
-    created: result.created,
-    playlistIdChanged: result.playlistIdChanged,
-    truncated: result.truncated,
-    unmatchedSamples: result.unmatchedSamples,
+    playlistId: result.playlistId || 0,
+    created: !!result.created,
+    playlistIdChanged: !!result.playlistIdChanged,
+    truncated: !!result.truncated,
+    unmatchedSamples: result.unmatchedSamples || [],
     source,
   };
 }
