@@ -84,6 +84,7 @@ async function songMeta(songId: number): Promise<{
   pluginEntryPath?: string;
   dedupKey?: string;
   metaReadFailed?: boolean;
+  songNotFound?: boolean;
 }> {
   try {
     const song = (await songloft.songs.getById(songId)) as {
@@ -98,26 +99,29 @@ async function songMeta(songId: number): Promise<{
       dedup_key?: string;
       dedupKey?: string;
     } | null;
+    if (!song) {
+      return { durationSec: 0, songNotFound: true };
+    }
     const durationSec =
-      typeof song?.duration === "number" && song.duration > 0 ? song.duration : 0;
-    const type = typeof song?.type === "string" && song.type ? song.type : undefined;
-    const artist = typeof song?.artist === "string" ? song.artist : undefined;
+      typeof song.duration === "number" && song.duration > 0 ? song.duration : 0;
+    const type = typeof song.type === "string" && song.type ? song.type : undefined;
+    const artist = typeof song.artist === "string" ? song.artist : undefined;
     const isVideo =
-      song?.is_video === true || song?.isVideo === true
+      song.is_video === true || song.isVideo === true
         ? true
-        : song?.is_video === false || song?.isVideo === false
+        : song.is_video === false || song.isVideo === false
           ? false
           : undefined;
     const pluginEntryPath =
-      (typeof song?.plugin_entry_path === "string" && song.plugin_entry_path) ||
-      (typeof song?.pluginEntryPath === "string" && song.pluginEntryPath) ||
+      (typeof song.plugin_entry_path === "string" && song.plugin_entry_path) ||
+      (typeof song.pluginEntryPath === "string" && song.pluginEntryPath) ||
       undefined;
     const dedupKey =
-      (typeof song?.dedup_key === "string" && song.dedup_key) ||
-      (typeof song?.dedupKey === "string" && song.dedupKey) ||
+      (typeof song.dedup_key === "string" && song.dedup_key) ||
+      (typeof song.dedupKey === "string" && song.dedupKey) ||
       undefined;
     return {
-      album: song?.album || undefined,
+      album: song.album || undefined,
       durationSec,
       type,
       artist,
@@ -283,7 +287,9 @@ export async function handlePlayEvent(event: PlayEvent): Promise<void> {
   if (!settings.enabled) return;
 
   // Content + network fine filter + playback source. Sources absorb legacy onlyMiot.
+  const whitelistOn = settings.librarySourceFilterActive === true;
   const needMeta =
+    whitelistOn ||
     !settings.scrobbleLocal ||
     !settings.scrobbleNetwork ||
     settings.skipNetworkWithoutMeta !== false ||
@@ -294,6 +300,8 @@ export async function handlePlayEvent(event: PlayEvent): Promise<void> {
     scrobbleLocal: settings.scrobbleLocal,
     scrobbleNetwork: settings.scrobbleNetwork,
     scrobbleSources: settings.scrobbleSources,
+    librarySourceFilterActive: settings.librarySourceFilterActive,
+    librarySources: settings.librarySources,
     songType,
     playSource: event.source,
     skipNetworkWithoutMeta: settings.skipNetworkWithoutMeta,
@@ -302,6 +310,7 @@ export async function handlePlayEvent(event: PlayEvent): Promise<void> {
     pluginEntryPath: metaForFilter.pluginEntryPath,
     dedupKey: metaForFilter.dedupKey,
     metaReadFailed: metaForFilter.metaReadFailed,
+    songNotFound: metaForFilter.songNotFound,
   });
   if (skipReason) {
     const level = skipReason.startsWith("未记录：") ? "warn" : "info";

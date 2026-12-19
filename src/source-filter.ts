@@ -72,8 +72,25 @@ export function isSpokenWordSource(opts: {
 
 export const SKIP_REASON_SPOKEN = "未记录：播客或有声书";
 export const SKIP_REASON_VIDEO = "未记录：这是视频";
+export const SKIP_REASON_LIBRARY_SOURCE = "未勾选该曲库来源";
+export const SKIP_REASON_LIBRARY_SOURCE_UNCERTAIN = "未记录：无法确认曲库来源";
+/** 路径为空且 type 为 remote/radio 时的来源 id（不与插件 entryPath 冲突）。 */
+export const UNTAGGED_NETWORK_SOURCE_ID = "@untagged-network";
 /** @deprecated kept for reading older recent-records only */
 export const SKIP_REASON_NO_META_LEGACY = "未记录：没有音乐元数据";
+
+/** 白名单 / 曲库扫描：按 plugin_entry_path 与 type 解析来源 id；无法确定时返回 null。 */
+export function resolveLibrarySourceId(opts: {
+  pluginEntryPath?: string | null;
+  songType?: string | null;
+}): string | null {
+  const p = String(opts.pluginEntryPath ?? "").trim();
+  if (p) return p;
+  const t = opts.songType;
+  if (isLocalSongType(t)) return "local";
+  if (isNetworkSongType(t)) return UNTAGGED_NETWORK_SOURCE_ID;
+  return null;
+}
 
 /**
  * Chinese skip reason, or null when the play should be recorded.
@@ -91,6 +108,10 @@ export function getScrobbleSkipReason(opts: {
   scrobbleLocal: boolean;
   scrobbleNetwork: boolean;
   scrobbleSources: ScrobblePlaySource[];
+  /** 保存过来源名单后为 true；运行时用名单而非 local/network/spoken 开关。 */
+  librarySourceFilterActive?: boolean;
+  /** 与 librarySourceFilterActive 配套；顺序即展示顺序。 */
+  librarySources?: Array<{ id: string; enabled: boolean }>;
   songType?: string | null;
   playSource?: string | null;
   /**
@@ -108,37 +129,64 @@ export function getScrobbleSkipReason(opts: {
   dedupKey?: string | null;
   /** When true, metadata read failed — fine filter fail-open. */
   metaReadFailed?: boolean;
+  /** Host songs.getById returned null (whitelist only). */
+  songNotFound?: boolean;
   /** @deprecated ignored; podcasts have artists, path is the real signal. */
   artist?: string | null;
 }): string | null {
-  const t = opts.songType;
-  if (isLocalSongType(t) && !opts.scrobbleLocal) {
-    return "未勾选记录本地音乐";
-  }
-  if (isNetworkSongType(t) && !opts.scrobbleNetwork) {
-    return "未勾选记录网络音乐";
-  }
+  const whitelistOn = opts.librarySourceFilterActive === true;
+  const sources = Array.isArray(opts.librarySources) ? opts.librarySources : [];
 
-  if (isNetworkSongType(t) && opts.scrobbleNetwork && !opts.metaReadFailed) {
-    const skipSpoken = opts.skipNetworkWithoutMeta !== false;
-    const skipVideo = opts.skipNetworkVideo !== false;
-    if (skipVideo && opts.isVideo === true) {
-      return SKIP_REASON_VIDEO;
+  if (whitelistOn) {
+    if (opts.metaReadFailed || opts.songNotFound) {
+      return SKIP_REASON_LIBRARY_SOURCE_UNCERTAIN;
     }
-    // Only apply spoken filter when caller consulted library identity fields.
-    const consulted =
-      opts.pluginEntryPath !== undefined ||
-      opts.dedupKey !== undefined ||
-      opts.isVideo !== undefined;
-    if (
-      skipSpoken &&
-      consulted &&
-      isSpokenWordSource({
-        pluginEntryPath: opts.pluginEntryPath,
-        dedupKey: opts.dedupKey,
-      })
-    ) {
-      return SKIP_REASON_SPOKEN;
+    const sourceId = resolveLibrarySourceId({
+      pluginEntryPath: opts.pluginEntryPath,
+      songType: opts.songType,
+    });
+    if (sourceId === null) {
+      return SKIP_REASON_LIBRARY_SOURCE_UNCERTAIN;
+    }
+    const row = sources.find((e) => e.id === sourceId);
+    if (!row || row.enabled !== true) {
+      return SKIP_REASON_LIBRARY_SOURCE;
+    }
+    if (!opts.metaReadFailed) {
+      const skipVideo = opts.skipNetworkVideo !== false;
+      if (skipVideo && opts.isVideo === true) {
+        return SKIP_REASON_VIDEO;
+      }
+    }
+  } else {
+    const t = opts.songType;
+    if (isLocalSongType(t) && !opts.scrobbleLocal) {
+      return "未勾选记录本地音乐";
+    }
+    if (isNetworkSongType(t) && !opts.scrobbleNetwork) {
+      return "未勾选记录网络音乐";
+    }
+
+    if (isNetworkSongType(t) && opts.scrobbleNetwork && !opts.metaReadFailed) {
+      const skipSpoken = opts.skipNetworkWithoutMeta !== false;
+      const skipVideo = opts.skipNetworkVideo !== false;
+      if (skipVideo && opts.isVideo === true) {
+        return SKIP_REASON_VIDEO;
+      }
+      const consulted =
+        opts.pluginEntryPath !== undefined ||
+        opts.dedupKey !== undefined ||
+        opts.isVideo !== undefined;
+      if (
+        skipSpoken &&
+        consulted &&
+        isSpokenWordSource({
+          pluginEntryPath: opts.pluginEntryPath,
+          dedupKey: opts.dedupKey,
+        })
+      ) {
+        return SKIP_REASON_SPOKEN;
+      }
     }
   }
 
@@ -149,6 +197,12 @@ export function getScrobbleSkipReason(opts: {
     }
   }
   return null;
+}
+
+/** @deprecated 使用 resolveLibrarySourceId。 */
+export function playLibrarySourceId(pluginEntryPath?: string | null): string {
+  const p = String(pluginEntryPath ?? "").trim();
+  return p || "local";
 }
 
 export function shouldSkipScrobble(opts: Parameters<typeof getScrobbleSkipReason>[0]): boolean {
@@ -164,6 +218,8 @@ export function isPolicySkipReason(reason: string | null | undefined): boolean {
     s === "未勾选该播放方式" ||
     s === SKIP_REASON_SPOKEN ||
     s === SKIP_REASON_VIDEO ||
+    s === SKIP_REASON_LIBRARY_SOURCE ||
+    s === SKIP_REASON_LIBRARY_SOURCE_UNCERTAIN ||
     s === SKIP_REASON_NO_META_LEGACY
   );
 }

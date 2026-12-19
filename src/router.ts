@@ -67,6 +67,13 @@ import {
   normalizeScrobbleSources,
   sourcesFromLegacyOnlyMiot,
 } from "./source-filter";
+import {
+  detectLibrarySourcesFromHost,
+  legacyFlagsFromLibrarySources,
+  librarySourcesForPersistence,
+  normalizeLibrarySourcesForStore,
+  type LibrarySourceListEntry,
+} from "./library-sources";
 
 const router = createRouter();
 
@@ -161,6 +168,31 @@ router.get("/api/status", async () => {
   });
 });
 
+router.post("/api/library-sources/detect", async (req) => {
+  const body = readJson(req);
+  const settings = await loadSettings();
+  const current: LibrarySourceListEntry[] = normalizeLibrarySourcesForStore(
+    body.librarySources ?? body.current
+  );
+  try {
+    const result = await detectLibrarySourcesFromHost(current, {
+      scrobbleLocal: settings.scrobbleLocal !== false,
+      scrobbleNetwork: settings.scrobbleNetwork !== false,
+      skipNetworkWithoutMeta: settings.skipNetworkWithoutMeta !== false,
+    });
+    return jsonResponse({
+      ok: true,
+      librarySources: result.entries,
+      isFirst: result.isFirst,
+      newCount: result.newCount,
+      total: result.total,
+    });
+  } catch (e) {
+    await appendLog("warn", `library source detect failed: ${String(e)}`);
+    return jsonResponse({ ok: false, error: "检测失败" }, 500);
+  }
+});
+
 router.get("/api/settings", async () => {
   const settings = await loadSettings();
   const schedule = lovedScheduler.getState();
@@ -176,6 +208,8 @@ router.get("/api/settings", async () => {
     scrobbleNetwork: settings.scrobbleNetwork !== false,
     skipNetworkWithoutMeta: settings.skipNetworkWithoutMeta !== false,
     skipNetworkVideo: settings.skipNetworkVideo !== false,
+    librarySourceFilterActive: settings.librarySourceFilterActive === true,
+    librarySources: settings.librarySources,
     scrobbleSources: settings.scrobbleSources,
     enabled: settings.enabled,
     needsReconnect: settings.needsReconnect === true,
@@ -229,6 +263,26 @@ router.post("/api/settings", async (req) => {
     patch.skipNetworkWithoutMeta = body.skipNetworkWithoutMeta;
   }
   if (typeof body.skipNetworkVideo === "boolean") patch.skipNetworkVideo = body.skipNetworkVideo;
+  if (Array.isArray(body.librarySources)) {
+    const entries = librarySourcesForPersistence(
+      normalizeLibrarySourcesForStore(body.librarySources)
+    );
+    patch.librarySources = entries;
+    patch.librarySourceFilterActive = entries.length > 0;
+    if (entries.length > 0) {
+      const legacy = legacyFlagsFromLibrarySources(entries, {
+        scrobbleLocal: cur.scrobbleLocal !== false,
+        scrobbleNetwork: cur.scrobbleNetwork !== false,
+        skipNetworkWithoutMeta: cur.skipNetworkWithoutMeta !== false,
+      });
+      patch.scrobbleLocal = legacy.scrobbleLocal;
+      patch.scrobbleNetwork = legacy.scrobbleNetwork;
+      patch.skipNetworkWithoutMeta = legacy.skipNetworkWithoutMeta;
+    }
+  }
+  if (typeof body.librarySourceFilterActive === "boolean") {
+    patch.librarySourceFilterActive = body.librarySourceFilterActive;
+  }
   if (Array.isArray(body.scrobbleTargets)) {
     patch.scrobbleTargets = normalizeScrobbleTargets(body.scrobbleTargets);
   }

@@ -276,10 +276,18 @@
     const formTarget = s.formTarget === "playlist" ? "playlist" : "favorites";
     const savedTarget = s.savedTarget === "playlist" ? "playlist" : "favorites";
     const supported = s.hostSupported !== false;
-    const merge = !!s.savedWritebackEnabled && savedTarget === "favorites" && supported;
     if (formTarget === "playlist") {
       return "自定义歌单只单向同步。";
     }
+    const mode = s.savedSourceMode === "fallback" ? "fallback" : "single";
+    const preferred =
+      s.savedPreferredAccount === "listenbrainz" ? "listenbrainz" : "lastfm";
+    if (mode === "single" && preferred === "listenbrainz") {
+      return "";
+    }
+    const writebackForMerge =
+      s.savedWritebackEnabled === true && s.lastfmWritebackEnabled !== false;
+    const merge = writebackForMerge && savedTarget === "favorites" && supported;
     if (merge) {
       return "双向同步：补两边起点之后的改动。";
     }
@@ -360,6 +368,29 @@
     return "下次同步：" + formatDateTime(schedule.nextDueAt);
   }
 
+  /**
+   * Whether 「立即同步喜欢」 should show the overwrite confirm (matches Last.fm pull path in loved-sync-run).
+   * ListenBrainz-only (single + preferred listenbrainz) is add-only — no confirm.
+   */
+  function lovedSyncConfirmPlan(state) {
+    const s = state || {};
+    const target = s.target === "playlist" ? "playlist" : "favorites";
+    const mode = s.sourceMode === "fallback" ? "fallback" : "single";
+    const preferred = s.preferred === "listenbrainz" ? "listenbrainz" : "lastfm";
+
+    if (mode === "single" && preferred === "listenbrainz") {
+      return { kind: "addOnly", needOverwriteConfirm: false };
+    }
+
+    const writebackForMerge =
+      s.lovedWritebackEnabled === true && s.lastfmWritebackEnabled !== false;
+    const useMerge = target === "favorites" && writebackForMerge;
+    if (useMerge) {
+      return { kind: "merge", needOverwriteConfirm: false };
+    }
+    return { kind: "overwrite", needOverwriteConfirm: true };
+  }
+
   /** Status row under the save button: current target only (next run lives in the result block). */
   function formatLovedCurrentTarget(saved) {
     const s = saved || {};
@@ -394,6 +425,7 @@
     isProCapabilityMessage: isProCapabilityMessage,
     scheduleNextLine: scheduleNextLine,
     formatLovedCurrentTarget: formatLovedCurrentTarget,
+    lovedSyncConfirmPlan: lovedSyncConfirmPlan,
     sameSnapshot: sameSnapshot,
     PATH_LABEL: PATH_LABEL,
     SOURCE_LABEL: SOURCE_LABEL,

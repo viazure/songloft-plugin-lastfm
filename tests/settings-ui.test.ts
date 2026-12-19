@@ -160,7 +160,69 @@ describe("save model / sync gating", () => {
 });
 
 describe("loved mode hint", () => {
+  const mergeBase = {
+    savedWritebackEnabled: true,
+    savedTarget: "favorites" as const,
+    formTarget: "favorites" as const,
+    hostSupported: true,
+    lastfmWritebackEnabled: true,
+    savedSourceMode: "single" as const,
+    savedPreferredAccount: "lastfm" as const,
+  };
+
   it("shows the bidirectional rule only when saved write-back is on and the saved target is 收藏", () => {
+    expect(lovedModeHint(mergeBase)).toBe("双向同步：补两边起点之后的改动。");
+    expect(
+      lovedModeHint({
+        ...mergeBase,
+        savedWritebackEnabled: false,
+      })
+    ).toBe("");
+    expect(
+      lovedModeHint({
+        ...mergeBase,
+        formTarget: "playlist",
+      })
+    ).toBe("自定义歌单只单向同步。");
+  });
+
+  it("does not treat an unsaved write-back checkbox as already bidirectional", () => {
+    const hint = lovedModeHint({
+      ...mergeBase,
+      savedWritebackEnabled: false,
+    });
+    expect(hint).toBe("");
+  });
+
+  it("hides bidirectional when Last.fm write-back target is off", () => {
+    expect(
+      lovedModeHint({
+        ...mergeBase,
+        lastfmWritebackEnabled: false,
+      })
+    ).toBe("");
+  });
+
+  it("hides bidirectional for single + ListenBrainz", () => {
+    expect(
+      lovedModeHint({
+        ...mergeBase,
+        savedPreferredAccount: "listenbrainz",
+      })
+    ).toBe("");
+  });
+
+  it("still shows bidirectional for fallback + preferred ListenBrainz when Last.fm merge applies", () => {
+    expect(
+      lovedModeHint({
+        ...mergeBase,
+        savedSourceMode: "fallback",
+        savedPreferredAccount: "listenbrainz",
+      })
+    ).toBe("双向同步：补两边起点之后的改动。");
+  });
+
+  it("defaults missing source fields to Last.fm merge rules", () => {
     expect(
       lovedModeHint({
         savedWritebackEnabled: true,
@@ -169,32 +231,6 @@ describe("loved mode hint", () => {
         hostSupported: true,
       })
     ).toBe("双向同步：补两边起点之后的改动。");
-    expect(
-      lovedModeHint({
-        savedWritebackEnabled: false,
-        savedTarget: "favorites",
-        formTarget: "favorites",
-        hostSupported: true,
-      })
-    ).toBe("");
-    expect(
-      lovedModeHint({
-        savedWritebackEnabled: true,
-        savedTarget: "favorites",
-        formTarget: "playlist",
-        hostSupported: true,
-      })
-    ).toBe("自定义歌单只单向同步。");
-  });
-
-  it("does not treat an unsaved write-back checkbox as already bidirectional", () => {
-    const hint = lovedModeHint({
-      savedWritebackEnabled: false,
-      savedTarget: "favorites",
-      formTarget: "favorites",
-      hostSupported: true,
-    });
-    expect(hint).toBe("");
   });
 });
 

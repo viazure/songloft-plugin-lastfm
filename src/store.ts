@@ -10,6 +10,7 @@ import {
   sourcesFromLegacyOnlyMiot,
   type ScrobblePlaySource,
 } from "./source-filter";
+import { normalizeLibrarySourcesForStore, type LibrarySourceListEntry } from "./library-sources";
 import {
   lovedSourceFromLegacy,
   normalizeLovedPreferredAccount,
@@ -59,6 +60,10 @@ export interface PluginSettings {
    * Missing values are treated as true; an explicit false is kept.
    */
   skipNetworkVideo: boolean;
+  /** 保存并启用曲库来源名单后为 true。 */
+  librarySourceFilterActive: boolean;
+  /** 曲库来源白名单（顺序即 UI 顺序）。 */
+  librarySources: LibrarySourceListEntry[];
   /** Playback sources to record. Default both miot and songloft-player. */
   scrobbleSources: ScrobblePlaySource[];
   enabled: boolean;
@@ -121,6 +126,8 @@ const DEFAULTS: PluginSettings = {
   scrobbleNetwork: true,
   skipNetworkWithoutMeta: true,
   skipNetworkVideo: true,
+  librarySourceFilterActive: false,
+  librarySources: [],
   scrobbleSources: ["miot", "songloft-player"],
   enabled: true,
   pendingToken: "",
@@ -179,6 +186,8 @@ export async function loadSettings(): Promise<PluginSettings> {
       scrobbleNetwork: data.scrobbleNetwork !== false,
       skipNetworkWithoutMeta: data.skipNetworkWithoutMeta !== false,
       skipNetworkVideo: data.skipNetworkVideo !== false,
+      librarySourceFilterActive: data.librarySourceFilterActive === true,
+      librarySources: normalizeLibrarySourcesForStore(data.librarySources),
       scrobbleSources,
       onlyMiot: deriveOnlyMiot(scrobbleSources),
       enabled: data.enabled !== false,
@@ -331,6 +340,8 @@ export function publicStatus(settings: PluginSettings) {
     scrobbleNetwork: settings.scrobbleNetwork,
     skipNetworkWithoutMeta: settings.skipNetworkWithoutMeta !== false,
     skipNetworkVideo: settings.skipNetworkVideo !== false,
+    librarySourceFilterActive: settings.librarySourceFilterActive === true,
+    librarySources: settings.librarySources,
     scrobbleSources: settings.scrobbleSources,
     enabled: settings.enabled,
     hasApiKey: !!settings.apiKey,

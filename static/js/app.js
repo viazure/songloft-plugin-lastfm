@@ -181,6 +181,171 @@ const savedSnap = { scrobble: null, loved: null, writeback: null, stats: null };
 let lastWritebackSettings = null;
 let lastStatus = null;
 
+let librarySourceDraft = [];
+let librarySourceDetecting = false;
+let librarySourceHasList = false;
+let librarySourceSavedActive = false;
+let legacyContentHint = { local: true, network: true };
+
+function cloneLibrarySources(list) {
+  return (list || []).map(function (s) {
+    return {
+      id: s.id,
+      enabled: !!s.enabled,
+      label: s.label,
+      count: s.count,
+      pluginMissing: !!s.pluginMissing,
+      isNew: !!s.isNew,
+    };
+  });
+}
+
+function serializeLibrarySourcesForApi(list) {
+  return cloneLibrarySources(list).map(function (s) {
+    const row = {
+      id: s.id,
+      enabled: s.enabled,
+    };
+    if (s.label) row.label = s.label;
+    if (typeof s.count === "number") row.count = s.count;
+    if (s.pluginMissing) row.pluginMissing = true;
+    if (s.isNew) row.isNew = true;
+    return row;
+  });
+}
+
+function librarySourcesSignature(list) {
+  return JSON.stringify(
+    (list || []).map(function (s) {
+      return { id: s.id, enabled: !!s.enabled, isNew: !!s.isNew };
+    })
+  );
+}
+
+function escapeHtml(text) {
+  return String(text)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function renderLibrarySourceList() {
+  const wrap = $("sourceList");
+  if (!wrap) return;
+  wrap.innerHTML = "";
+  const connected = connectionState((lastStatus && lastStatus.status) || {}) === "connected";
+  librarySourceDraft.forEach(function (src, index) {
+    const row = document.createElement("label");
+    row.className = "source-item";
+    const inputId = "lib-src-" + src.id;
+    let idLine = "";
+    if (src.id !== "local") {
+      idLine = src.id;
+      if (src.pluginMissing) idLine += " · 插件未安装";
+    }
+    const newMark = src.isNew ? '<span class="label-new">新</span>' : "";
+    const label = src.label || src.id;
+    const count =
+      typeof src.count === "number" ? src.count + " 首" : "";
+    row.innerHTML =
+      '<input type="checkbox" id="' +
+      escapeHtml(inputId) +
+      '" data-index="' +
+      index +
+      '"' +
+      (src.enabled ? " checked" : "") +
+      (connected ? "" : " disabled") +
+      " />" +
+      '<div class="source-item-main">' +
+      '<div class="source-item-name">' +
+      escapeHtml(label) +
+      newMark +
+      "</div>" +
+      (idLine ? '<div class="source-item-id">' + escapeHtml(idLine) + "</div>" : "") +
+      "</div>" +
+      '<span class="source-item-count">' +
+      escapeHtml(count) +
+      "</span>";
+    const cb = row.querySelector("input");
+    cb.addEventListener("change", function () {
+      librarySourceDraft[index].enabled = cb.checked;
+      markDirty("scrobble");
+      updateScrobbleFilterEmptyHint();
+    });
+    wrap.appendChild(row);
+  });
+}
+
+function renderDetectButton() {
+  const btn = $("btnDetectSources");
+  if (!btn) return;
+  if (librarySourceDetecting) {
+    btn.textContent = "正在检测…";
+    btn.disabled = true;
+  } else if (!librarySourceHasList || librarySourceDraft.length === 0) {
+    btn.textContent = "检测曲库来源";
+    btn.disabled = false;
+  } else {
+    btn.textContent = "再次检测";
+    btn.disabled = false;
+  }
+}
+
+function setDetectMessage(msg) {
+  const el = $("detectResult");
+  if (!el) return;
+  el.textContent = msg || "";
+  el.classList.toggle("hidden", !msg);
+}
+
+function updateLibrarySourceVisibility() {
+  const showList = librarySourceHasList && librarySourceDraft.length > 0;
+  if ($("sourceEmpty")) $("sourceEmpty").classList.toggle("hidden", showList);
+  if ($("sourceWithList")) $("sourceWithList").classList.toggle("hidden", !showList);
+  if (showList) renderLibrarySourceList();
+  else if ($("sourceList")) $("sourceList").innerHTML = "";
+  renderDetectButton();
+}
+
+async function runLibrarySourceDetect() {
+  if (librarySourceDetecting) return;
+  librarySourceDetecting = true;
+  renderDetectButton();
+  const snapshot = cloneLibrarySources(librarySourceDraft);
+  const prevSig = librarySourcesSignature(snapshot);
+  try {
+    const res = await apiPost("/api/library-sources/detect", {
+      librarySources: serializeLibrarySourcesForApi(snapshot),
+    });
+    if (!res.ok) throw new Error(res.error || "检测失败");
+    librarySourceDraft = cloneLibrarySources(res.librarySources || []);
+    librarySourceHasList = librarySourceDraft.length > 0;
+    if (res.isFirst) {
+      setDetectMessage("找到 " + res.total + " 个来源。");
+    } else if (res.newCount > 0) {
+      setDetectMessage(
+        "新增 " +
+          res.newCount +
+          " 个来源，默认不记录。勾选改动要保存后才生效。"
+      );
+    } else {
+      setDetectMessage("没有新来源。已有勾选没有改。");
+    }
+    const nextSig = librarySourcesSignature(librarySourceDraft);
+    if (prevSig !== nextSig) {
+      markDirty("scrobble");
+    }
+  } catch (_) {
+    setDetectMessage("检测失败，名单没有改。");
+  } finally {
+    librarySourceDetecting = false;
+    updateLibrarySourceVisibility();
+    updateScrobbleFilterEmptyHint();
+    renderDetectButton();
+  }
+}
+
 function setSaveState(id, kind, text) {
   const el = $(id);
   if (!el) return;
@@ -194,9 +359,7 @@ function scrobbleSnapshotFromForm() {
   if ($("targetListenbrainz") && $("targetListenbrainz").checked) targets.push("listenbrainz");
   return {
     enabled: $("enabled") ? $("enabled").checked : true,
-    scrobbleLocal: $("scrobbleLocal") ? $("scrobbleLocal").checked : true,
-    scrobbleNetwork: $("scrobbleNetwork") ? $("scrobbleNetwork").checked : true,
-    skipNetworkWithoutMeta: $("skipNetworkWithoutMeta") ? $("skipNetworkWithoutMeta").checked : true,
+    librarySources: librarySourcesSignature(librarySourceDraft),
     skipNetworkVideo: $("skipNetworkVideo") ? $("skipNetworkVideo").checked : true,
     sources: [
       $("scrobbleSourceMiot") && $("scrobbleSourceMiot").checked ? "miot" : null,
@@ -215,11 +378,10 @@ function scrobbleSnapshotFromSettings(settings) {
     ? src.scrobbleSources
     : ["miot", "songloft-player"];
   const targets = Array.isArray(src.scrobbleTargets) ? src.scrobbleTargets : ["lastfm"];
+  const libList = Array.isArray(src.librarySources) ? src.librarySources : [];
   return {
     enabled: src.enabled !== false,
-    scrobbleLocal: src.scrobbleLocal !== false,
-    scrobbleNetwork: src.scrobbleNetwork === true,
-    skipNetworkWithoutMeta: src.skipNetworkWithoutMeta !== false,
+    librarySources: librarySourcesSignature(libList),
     skipNetworkVideo: src.skipNetworkVideo !== false,
     sources: sources.filter(Boolean).join(","),
     targets: targets.filter(Boolean).join(","),
@@ -405,6 +567,10 @@ function updateLovedModeHint() {
     savedTarget: saved.lovedSyncTarget === "playlist" ? "playlist" : "favorites",
     formTarget: lovedSyncTargetValue(),
     hostSupported: saved.playlistSongsChangeSupported !== false,
+    lastfmWritebackEnabled: saved.lastfmWritebackEnabled,
+    savedSourceMode: saved.lovedSourceMode === "fallback" ? "fallback" : "single",
+    savedPreferredAccount:
+      saved.lovedPreferredAccount === "listenbrainz" ? "listenbrainz" : "lastfm",
   });
   el.textContent = text || "";
   el.classList.toggle("hidden", !text);
@@ -719,38 +885,25 @@ function hideWaiting() {
 function updateScrobbleFilterEmptyHint() {
   const hint = $("scrobbleFilterEmptyHint");
   if (!hint) return;
-  const contentEmpty = !$("scrobbleLocal").checked && !$("scrobbleNetwork").checked;
-  const playbackEmpty = !$("scrobbleSourceMiot").checked && !$("scrobbleSourceSongloft").checked;
-  hint.classList.toggle("hidden", !(contentEmpty || playbackEmpty));
-}
-
-function applyNetworkFineFilterVisibility() {
-  const wrap = $("networkFineFilter");
-  if (!wrap) return;
-  const networkOn = $("scrobbleNetwork") ? $("scrobbleNetwork").checked : true;
-  wrap.hidden = !networkOn;
-  if (!networkOn) wrap.open = false;
+  const anySource = librarySourceHasList
+    ? librarySourceDraft.some(function (s) {
+        return s.enabled;
+      })
+    : legacyContentHint.local || legacyContentHint.network;
+  const playbackEmpty =
+    !$("scrobbleSourceMiot").checked && !$("scrobbleSourceSongloft").checked;
+  const show = librarySourceHasList
+    ? !anySource || playbackEmpty
+    : !anySource || playbackEmpty;
+  hint.classList.toggle("hidden", !show);
 }
 
 function applyScrobbleFilterDisabled(disabled) {
-  ["scrobbleLocal", "scrobbleNetwork", "scrobbleSourceMiot", "scrobbleSourceSongloft"].forEach((id) => {
+  ["scrobbleSourceMiot", "scrobbleSourceSongloft", "skipNetworkVideo"].forEach(function (id) {
     if ($(id)) $(id).disabled = disabled;
   });
-  const networkOn = $("scrobbleNetwork") ? $("scrobbleNetwork").checked : true;
-  ["skipNetworkWithoutMeta", "skipNetworkVideo"].forEach((id) => {
-    if ($(id)) $(id).disabled = disabled || !networkOn;
-  });
-  applyNetworkFineFilterVisibility();
-}
-
-function applyNetworkFineFilter(settings) {
-  if ($("skipNetworkWithoutMeta")) {
-    $("skipNetworkWithoutMeta").checked = settings.skipNetworkWithoutMeta !== false;
-  }
-  if ($("skipNetworkVideo")) {
-    $("skipNetworkVideo").checked = settings.skipNetworkVideo !== false;
-  }
-  applyNetworkFineFilterVisibility();
+  renderLibrarySourceList();
+  renderDetectButton();
 }
 
 function applyScrobbleTargets(settings) {
@@ -948,9 +1101,20 @@ function applyConnectionUI(st, settings) {
 }
 
 function applyScrobbleFields(settings) {
-  if ($("scrobbleLocal")) $("scrobbleLocal").checked = settings.scrobbleLocal !== false;
-  if ($("scrobbleNetwork")) $("scrobbleNetwork").checked = settings.scrobbleNetwork === true;
-  applyNetworkFineFilter(settings);
+  legacyContentHint = {
+    local: settings.scrobbleLocal !== false,
+    network: settings.scrobbleNetwork !== false,
+  };
+  librarySourceSavedActive = settings.librarySourceFilterActive === true;
+  librarySourceDraft = cloneLibrarySources(
+    Array.isArray(settings.librarySources) ? settings.librarySources : []
+  );
+  librarySourceHasList = librarySourceDraft.length > 0;
+  if ($("skipNetworkVideo")) {
+    $("skipNetworkVideo").checked = settings.skipNetworkVideo !== false;
+  }
+  if (!librarySourceHasList) setDetectMessage("");
+  updateLibrarySourceVisibility();
   applyScrobbleTargets(settings);
   applyListenBrainzCard(settings);
   const sources = Array.isArray(settings.scrobbleSources)
@@ -1066,9 +1230,6 @@ async function saveScrobble() {
   if ($("targetLastfm") ? $("targetLastfm").checked : true) targets.push("lastfm");
   if ($("targetListenbrainz") && $("targetListenbrainz").checked) targets.push("listenbrainz");
   const body = {
-    scrobbleLocal: $("scrobbleLocal").checked,
-    scrobbleNetwork: $("scrobbleNetwork").checked,
-    skipNetworkWithoutMeta: $("skipNetworkWithoutMeta") ? $("skipNetworkWithoutMeta").checked : true,
     skipNetworkVideo: $("skipNetworkVideo") ? $("skipNetworkVideo").checked : true,
     scrobbleSources: [
       $("scrobbleSourceMiot").checked ? "miot" : null,
@@ -1080,6 +1241,15 @@ async function saveScrobble() {
     delayPercent: Number($("delayPercent").value),
     delayMaxSec: Number($("delayMaxSec").value),
   };
+  if (librarySourceHasList && librarySourceDraft.length > 0) {
+    body.librarySources = serializeLibrarySourcesForApi(librarySourceDraft).map(function (s) {
+      const row = { id: s.id, enabled: s.enabled };
+      if (s.label) row.label = s.label;
+      if (typeof s.count === "number") row.count = s.count;
+      if (s.pluginMissing) row.pluginMissing = true;
+      return row;
+    });
+  }
   await apiPost("/api/settings", body);
 }
 
@@ -1194,9 +1364,6 @@ $("btnSaveAuth").onclick = async () => {
 
 [
   "enabled",
-  "scrobbleLocal",
-  "scrobbleNetwork",
-  "skipNetworkWithoutMeta",
   "skipNetworkVideo",
   "scrobbleSourceMiot",
   "scrobbleSourceSongloft",
@@ -1210,16 +1377,20 @@ $("btnSaveAuth").onclick = async () => {
   if (!el) return;
   el.addEventListener("change", () => {
     updateScrobbleFilterEmptyHint();
-    if (id === "scrobbleNetwork") {
-      const connected = connectionState((lastStatus && lastStatus.status) || {}) === "connected";
-      applyScrobbleFilterDisabled(!connected);
-    }
     markDirty("scrobble");
   });
   if (el.tagName === "INPUT" && (el.type === "number" || el.type === "text")) {
     el.addEventListener("input", () => markDirty("scrobble"));
   }
 });
+
+if ($("btnDetectSources")) {
+  $("btnDetectSources").onclick = function () {
+    runLibrarySourceDetect().catch(function (e) {
+      setFlash(String(e.message || e), "err");
+    });
+  };
+}
 
 $("btnSave").onclick = async () => {
   try {
@@ -1398,10 +1569,28 @@ $("btnSyncLoved").onclick = async () => {
     return;
   }
   const wb = lastWritebackSettings || {};
-  const merge =
-    wb.lovedWritebackEnabled === true &&
-    (savedSnap.loved ? savedSnap.loved.target : lovedSyncTargetValue()) === "favorites";
-  if (!merge) {
+  const lovedSaved = savedSnap.loved || {};
+  const settingsFallback = wb || {};
+  const confirmPlan = ui.lovedSyncConfirmPlan
+    ? ui.lovedSyncConfirmPlan({
+        lovedWritebackEnabled: wb.lovedWritebackEnabled,
+        lastfmWritebackEnabled: wb.lastfmWritebackEnabled,
+        target: savedSnap.loved ? savedSnap.loved.target : lovedSyncTargetValue(),
+        sourceMode:
+          lovedSaved.sourceMode !== undefined
+            ? lovedSaved.sourceMode
+            : settingsFallback.lovedSourceMode === "fallback"
+              ? "fallback"
+              : "single",
+        preferred:
+          lovedSaved.preferred !== undefined
+            ? lovedSaved.preferred
+            : settingsFallback.lovedPreferredAccount === "listenbrainz"
+              ? "listenbrainz"
+              : "lastfm",
+      })
+    : { needOverwriteConfirm: true };
+  if (confirmPlan.needOverwriteConfirm) {
     const dest = currentLovedDestLabel();
     const src = lovedPreferredLabel();
     const okConfirm = window.confirm(

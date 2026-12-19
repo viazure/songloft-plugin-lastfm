@@ -319,6 +319,90 @@
     fieldset.filter-group legend {
       font-size: .85rem; font-weight: 650; margin: 0 0 6px; padding: 0;
     }
+    .filter-column {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 0;
+    }
+    .filter-column-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-width: 0;
+      min-height: 44px;
+      margin: 0 0 6px;
+      box-sizing: border-box;
+    }
+    .filter-column-title {
+      flex: 1;
+      min-width: 0;
+      font-size: .85rem;
+      font-weight: 650;
+      line-height: 1.3;
+    }
+    #btnDetectSources {
+      flex: none;
+      max-width: 100%;
+      padding: 10px 14px;
+      min-height: 44px;
+      font-size: .88rem;
+      font-weight: 650;
+    }
+    .source-empty-title { font-weight: 650; font-size: .95rem; margin: 4px 0 0; }
+    .source-empty-sub { margin: 4px 0 0; font-size: .92rem; }
+    .source-list-hints { margin: 0 0 6px; font-size: .85rem; line-height: 1.45; }
+    .source-list-hints p { margin: 0 0 2px; }
+    .source-list {
+      display: flex;
+      flex-direction: column;
+      margin: 0;
+      padding: 0;
+    }
+    .source-item {
+      display: grid;
+      grid-template-columns: 20px 1fr auto;
+      gap: 10px;
+      align-items: center;
+      padding: 10px 4px;
+      min-height: 44px;
+      box-sizing: border-box;
+      border-radius: 8px;
+      border-bottom: 1px solid var(--border);
+      cursor: pointer;
+      font-size: .95rem;
+    }
+    .source-item:last-child { border-bottom: 0; }
+    .source-item:hover:not(:has(input:disabled)) { background: var(--hover); }
+    .source-item input[type=checkbox] {
+      margin: 0;
+      width: 20px;
+      height: 20px;
+      accent-color: var(--lastfm-primary);
+    }
+    .source-item-main { min-width: 0; }
+    .source-item-name { font-weight: 650; }
+    .source-item-name .label-new { color: var(--muted); font-weight: 650; margin-left: 6px; }
+    .source-item-id {
+      font-size: .82rem;
+      color: var(--muted);
+      margin-top: 2px;
+      line-height: 1.4;
+    }
+    .source-item-count {
+      font-size: .88rem;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .detect-result { margin: 0 0 8px; font-size: .92rem; line-height: 1.45; }
+    .detect-result:empty { display: none; }
+    .skip-video-block { margin-top: 4px; }
+    .skip-video-hint {
+      margin: 2px 0 0 30px;
+      font-size: .82rem;
+      line-height: 1.45;
+    }
     .filter-row {
       display: flex; align-items: center; gap: 10px;
       padding: 10px 4px; min-height: 44px; box-sizing: border-box;
@@ -544,46 +628,39 @@
     </div>
     <div class="filter-block" id="section-scrobble-filter" aria-busy="true">
       <div class="filter-head">记录过滤</div>
-      <p class="muted filter-and">内容和播放方式都勾上才会记。</p>
+      <p class="muted filter-and">来源和播放方式都勾上才会记。</p>
       <p class="muted filter-login-hint hidden" id="filterLoginHint">先连接账号</p>
 
       <div class="grid2 filter-grid">
+        <div class="filter-column">
+          <div class="filter-column-head">
+            <span class="filter-column-title" id="sourceFieldsetLabel">记录哪些曲库来源</span>
+            <button type="button" class="secondary" id="btnDetectSources">检测曲库来源</button>
+          </div>
+          <p class="detect-result muted hidden" id="detectResult" role="status"></p>
+          <fieldset class="filter-group" id="sourceFieldset" aria-labelledby="sourceFieldsetLabel">
+            <div id="sourceEmpty" class="source-empty">
+              <p class="source-empty-title">还没有来源名单。</p>
+              <p class="muted source-empty-sub" id="sourceEmptySub">还没检测并保存来源名单，现在仍按原来的规则记录。</p>
+            </div>
+            <div id="sourceWithList" class="hidden">
+              <div class="source-list-hints muted" id="sourceListHints">
+                <p>勾上的来源会记录，没勾的不记录。</p>
+                <p>数量是曲库里的首数。</p>
+              </div>
+              <div class="source-list" id="sourceList" role="group" aria-label="曲库来源名单"></div>
+            </div>
+            <div class="skip-video-block">
+              <label class="filter-row" for="skipNetworkVideo">
+                <input id="skipNetworkVideo" type="checkbox" checked disabled />
+                <span class="filter-text"><span class="filter-label">跳过标记为视频的内容</span></span>
+              </label>
+              <p class="muted skip-video-hint">只排除曲库标成视频的条目，不能用来区分哔哩或 BBC。</p>
+            </div>
+          </fieldset>
+        </div>
         <fieldset class="filter-group">
-          <legend>记录哪些内容</legend>
-          <label class="filter-row" for="scrobbleLocal">
-            <input id="scrobbleLocal" type="checkbox" checked disabled />
-            <span class="filter-ico" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M9 18V5l12-2v13" />
-          <circle cx="6" cy="18" r="3" />
-          <circle cx="18" cy="16" r="3" />
-        </svg></span>
-            <span class="filter-text"><span class="filter-label">本地音乐</span></span>
-          </label>
-          <label class="filter-row" for="scrobbleNetwork" title="包括插件功能带来的三方音乐源等网上来源，勾选后一起记录">
-            <input id="scrobbleNetwork" type="checkbox" checked disabled />
-            <span class="filter-ico" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M16.247 7.761a6 6 0 0 1 0 8.478" />
-          <path d="M19.075 4.933a10 10 0 0 1 0 14.134" />
-          <path d="M4.925 19.067a10 10 0 0 1 0-14.134" />
-          <path d="M7.753 16.239a6 6 0 0 1 0-8.478" />
-          <circle cx="12" cy="12" r="2" />
-        </svg></span>
-            <span class="filter-text"><span class="filter-label">网络音乐</span></span>
-          </label>
-          <details class="filter-sub network-fine" id="networkFineFilter" hidden>
-            <summary class="network-fine-summary">排除非音乐</summary>
-            <label class="filter-row" for="skipNetworkWithoutMeta" title="按曲库来源识别播客、有声书（不看艺人字段）">
-              <input id="skipNetworkWithoutMeta" type="checkbox" checked disabled />
-              <span class="filter-text"><span class="filter-label">跳过播客和有声书</span></span>
-            </label>
-            <label class="filter-row" for="skipNetworkVideo" title="曲库标成视频的网络内容不记">
-              <input id="skipNetworkVideo" type="checkbox" checked disabled />
-              <span class="filter-text"><span class="filter-label">跳过视频</span></span>
-            </label>
-          </details>
-        </fieldset>
-        <fieldset class="filter-group">
-          <legend>记录哪些播放方式</legend>
+          <legend id="playFieldsetLabel">记录哪些播放方式</legend>
           <label class="filter-row" for="scrobbleSourceMiot">
             <input id="scrobbleSourceMiot" type="checkbox" value="miot" checked disabled />
             <span class="filter-ico" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

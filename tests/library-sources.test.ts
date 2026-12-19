@@ -1,0 +1,180 @@
+import { describe, expect, it } from "vitest";
+import {
+  aggregateLibrarySourcesFromSongs,
+  defaultEnabledOnFirstDetect,
+  detectedRowsFromCounts,
+  entriesFromFirstDetect,
+  legacyFlagsFromLibrarySources,
+  mergeLibrarySourcesOnRedetect,
+  normalizeLibrarySourceId,
+  parseInstalledPluginEntryPaths,
+} from "../src/library-sources";
+import { UNTAGGED_NETWORK_SOURCE_ID } from "../src/source-filter";
+
+describe("normalizeLibrarySourceId", () => {
+  it("maps empty path + local type to local", () => {
+    expect(normalizeLibrarySourceId("", "local")).toBe("local");
+    expect(normalizeLibrarySourceId(null, "local")).toBe("local");
+    expect(normalizeLibrarySourceId("  ", "local")).toBe("local");
+  });
+
+  it("maps empty path + remote/radio to untagged network bucket", () => {
+    expect(normalizeLibrarySourceId("", "remote")).toBe(UNTAGGED_NETWORK_SOURCE_ID);
+    expect(normalizeLibrarySourceId("", "radio")).toBe(UNTAGGED_NETWORK_SOURCE_ID);
+  });
+
+  it("returns null when path empty and type unknown", () => {
+    expect(normalizeLibrarySourceId("")).toBeNull();
+    expect(normalizeLibrarySourceId(null)).toBeNull();
+    expect(normalizeLibrarySourceId("", "")).toBeNull();
+  });
+
+  it("uses non-empty plugin_entry_path", () => {
+    expect(normalizeLibrarySourceId("podcast", "remote")).toBe("podcast");
+  });
+});
+
+describe("aggregateLibrarySourcesFromSongs", () => {
+  it("counts by plugin_entry_path and type", () => {
+    const map = aggregateLibrarySourcesFromSongs([
+      { plugin_entry_path: "", type: "local" },
+      { plugin_entry_path: "", type: "remote" },
+      { plugin_entry_path: "podcast" },
+      { plugin_entry_path: "podcast" },
+      { pluginEntryPath: "bili", type: "remote" },
+      { plugin_entry_path: "" },
+    ]);
+    expect(map.get("local")).toBe(1);
+    expect(map.get(UNTAGGED_NETWORK_SOURCE_ID)).toBe(1);
+    expect(map.get("podcast")).toBe(2);
+    expect(map.get("bili")).toBe(1);
+  });
+});
+
+describe("defaultEnabledOnFirstDetect / upgrade mapping", () => {
+  const legacy = {
+    scrobbleLocal: true,
+    scrobbleNetwork: true,
+    skipNetworkWithoutMeta: true,
+  };
+
+  it("matches expected defaults for common library", () => {
+    expect(defaultEnabledOnFirstDetect("local", legacy)).toBe(true);
+    expect(defaultEnabledOnFirstDetect("daily-recommendation", legacy)).toBe(true);
+    expect(defaultEnabledOnFirstDetect("podcast", legacy)).toBe(false);
+    expect(defaultEnabledOnFirstDetect("bbc-learning-english", legacy)).toBe(false);
+    expect(defaultEnabledOnFirstDetect("bili", legacy)).toBe(false);
+    expect(defaultEnabledOnFirstDetect(UNTAGGED_NETWORK_SOURCE_ID, legacy)).toBe(false);
+  });
+
+  it("honors scrobbleNetwork off", () => {
+    expect(
+      defaultEnabledOnFirstDetect("daily-recommendation", {
+        ...legacy,
+        scrobbleNetwork: false,
+      })
+    ).toBe(false);
+  });
+
+  it("honors skipNetworkWithoutMeta off for spoken", () => {
+    expect(
+      defaultEnabledOnFirstDetect("podcast", {
+        ...legacy,
+        skipNetworkWithoutMeta: false,
+      })
+    ).toBe(true);
+  });
+
+  it("unknown source defaults unchecked", () => {
+    expect(defaultEnabledOnFirstDetect("some-new-plugin", legacy)).toBe(false);
+  });
+});
+
+describe("mergeLibrarySourcesOnRedetect", () => {
+  const detected = detectedRowsFromCounts(
+    new Map([
+      ["local", 10],
+      ["podcast", 2],
+      ["new-src", 1],
+    ]),
+    new Set(["podcast"])
+  );
+
+  it("keeps order and enabled; appends new at bottom", () => {
+    const current = [
+      { id: "local", enabled: true, label: "本地", count: 9 },
+      { id: "podcast", enabled: false, label: "播客", count: 1 },
+    ];
+    const { entries, newCount } = mergeLibrarySourcesOnRedetect(current, detected);
+    expect(newCount).toBe(1);
+    expect(entries.map((e) => e.id)).toEqual(["local", "podcast", "new-src"]);
+    expect(entries[0].enabled).toBe(true);
+    expect(entries[1].enabled).toBe(false);
+    expect(entries[2].isNew).toBe(true);
+    expect(entries[2].enabled).toBe(false);
+    expect(entries[0].count).toBe(10);
+  });
+
+  it("retains rows missing from detect with count 0 and preserved enabled", () => {
+    const current = [
+      { id: "local", enabled: true, label: "本地", count: 5 },
+      { id: "gone-src", enabled: true, label: "旧来源", count: 3, pluginMissing: true },
+    ];
+    const detOnlyLocal = detectedRowsFromCounts(new Map([["local", 2]]), new Set());
+    const { entries, newCount } = mergeLibrarySourcesOnRedetect(current, detOnlyLocal);
+    expect(newCount).toBe(0);
+    expect(entries.map((e) => e.id)).toEqual(["local", "gone-src"]);
+    expect(entries[1].count).toBe(0);
+    expect(entries[1].enabled).toBe(true);
+    expect(entries[1].pluginMissing).toBe(true);
+  });
+});
+
+describe("entriesFromFirstDetect", () => {
+  it("sorts by count descending via detected input", () => {
+    const detected = detectedRowsFromCounts(
+      new Map([
+        ["local", 5],
+        ["bili", 1],
+        ["daily-recommendation", 8],
+      ]),
+      new Set(["daily-recommendation", "bili"])
+    );
+    const rows = entriesFromFirstDetect(detected, {
+      scrobbleLocal: true,
+      scrobbleNetwork: true,
+      skipNetworkWithoutMeta: true,
+    });
+    expect(rows.map((r) => r.id)).toEqual(["daily-recommendation", "local", "bili"]);
+  });
+});
+
+describe("legacyFlagsFromLibrarySources", () => {
+  it("syncs legacy toggles from list", () => {
+    const flags = legacyFlagsFromLibrarySources(
+      [
+        { id: "local", enabled: false },
+        { id: "daily-recommendation", enabled: true },
+        { id: "podcast", enabled: false },
+      ],
+      { scrobbleLocal: true, scrobbleNetwork: true, skipNetworkWithoutMeta: false }
+    );
+    expect(flags.scrobbleLocal).toBe(false);
+    expect(flags.scrobbleNetwork).toBe(true);
+    expect(flags.skipNetworkWithoutMeta).toBe(true);
+  });
+});
+
+describe("parseInstalledPluginEntryPaths", () => {
+  it("reads entryPath from common shapes", () => {
+    expect(
+      parseInstalledPluginEntryPaths([
+        { entryPath: "podcast" },
+        { entry_path: "bili" },
+      ])
+    ).toEqual(expect.arrayContaining(["podcast", "bili"]));
+    expect(
+      parseInstalledPluginEntryPaths({ plugins: [{ entryPath: "daily-recommendation" }] })
+    ).toEqual(["daily-recommendation"]);
+  });
+});

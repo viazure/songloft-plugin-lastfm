@@ -1,0 +1,375 @@
+/** 曲库来源检测、合并与展示（可单测；宿主 I/O 在 fetch* 中）。 */
+
+import {
+  isSpokenWordSource,
+  resolveLibrarySourceId,
+  UNTAGGED_NETWORK_SOURCE_ID,
+} from "./source-filter";
+
+export const LOCAL_SOURCE_ID = "local";
+
+/** 友好展示名；未知 id 用 id 本身。 */
+export const LIBRARY_SOURCE_LABELS: Record<string, string> = {
+  local: "本地",
+  [UNTAGGED_NETWORK_SOURCE_ID]: "未标明来源的网络歌曲",
+  "daily-recommendation": "网易云每日推荐",
+  podcast: "播客",
+  "bbc-learning-english": "BBC Learning English",
+  bili: "哔哩哔哩",
+};
+
+/** 无法判断是否音乐、首次检测默认不勾（更安全）。 */
+export const AMBIGUOUS_LIBRARY_SOURCE_IDS = new Set(["bili", "bbc-learning-english"]);
+
+/** 明确视为音乐插件来源（在允许网络时随 scrobbleNetwork 勾上）。 */
+export const RECOGNIZED_MUSIC_SOURCE_IDS = new Set(["daily-recommendation"]);
+
+export interface DetectedLibrarySource {
+  id: string;
+  label: string;
+  count: number;
+  pluginMissing: boolean;
+}
+
+export interface LibrarySourceListEntry {
+  id: string;
+  enabled: boolean;
+  label?: string;
+  count?: number;
+  pluginMissing?: boolean;
+  /** 仅 UI 草稿，不持久化 */
+  isNew?: boolean;
+}
+
+export interface LegacyScrobbleContentFlags {
+  scrobbleLocal: boolean;
+  scrobbleNetwork: boolean;
+  skipNetworkWithoutMeta: boolean;
+}
+
+/** 曲库扫描 / 聚合：与播放时 resolveLibrarySourceId 一致；无法确定时返回 null。 */
+export function normalizeLibrarySourceId(
+  pluginEntryPath?: string | null,
+  songType?: string | null
+): string | null {
+  return resolveLibrarySourceId({ pluginEntryPath, songType });
+}
+
+export function librarySourceLabel(id: string): string {
+  return LIBRARY_SOURCE_LABELS[id] || id;
+}
+
+export function isAmbiguousLibrarySource(id: string): boolean {
+  return id !== LOCAL_SOURCE_ID && AMBIGUOUS_LIBRARY_SOURCE_IDS.has(id);
+}
+
+/** 从歌曲列表聚合来源（纯函数，测试用）。 */
+export function aggregateLibrarySourcesFromSongs(
+  songs: Array<{
+    plugin_entry_path?: string | null;
+    pluginEntryPath?: string | null;
+    type?: string | null;
+  }>
+): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const s of songs) {
+    const path =
+      (typeof s.plugin_entry_path === "string" ? s.plugin_entry_path : undefined) ??
+      (typeof s.pluginEntryPath === "string" ? s.pluginEntryPath : undefined);
+    const songType = typeof s.type === "string" ? s.type : undefined;
+    const id = normalizeLibrarySourceId(path, songType);
+    if (!id) continue;
+    counts.set(id, (counts.get(id) || 0) + 1);
+  }
+  return counts;
+}
+
+export function detectedRowsFromCounts(
+  counts: Map<string, number>,
+  /** null = 未能拉取已安装列表，不标「插件未安装」 */
+  installedEntryPaths: Set<string> | null
+): DetectedLibrarySource[] {
+  const rows: DetectedLibrarySource[] = [];
+  for (const [id, count] of counts.entries()) {
+    const pluginMissing =
+      installedEntryPaths != null &&
+      id !== LOCAL_SOURCE_ID &&
+      id !== UNTAGGED_NETWORK_SOURCE_ID &&
+      !installedEntryPaths.has(id);
+    rows.push({
+      id,
+      label: librarySourceLabel(id),
+      count,
+      pluginMissing,
+    });
+  }
+  rows.sort((a, b) => b.count - a.count);
+  return rows;
+}
+
+/** 升级 / 首次检测默认勾选。 */
+export function defaultEnabledOnFirstDetect(
+  sourceId: string,
+  legacy: LegacyScrobbleContentFlags
+): boolean {
+  const scrobbleLocal = legacy.scrobbleLocal !== false;
+  const scrobbleNetwork = legacy.scrobbleNetwork !== false;
+  const skipSpoken = legacy.skipNetworkWithoutMeta !== false;
+
+  if (sourceId === LOCAL_SOURCE_ID) return scrobbleLocal;
+  if (!scrobbleNetwork) return false;
+  if (isSpokenWordSource({ pluginEntryPath: sourceId })) {
+    return !skipSpoken;
+  }
+  if (isAmbiguousLibrarySource(sourceId)) return false;
+  if (!RECOGNIZED_MUSIC_SOURCE_IDS.has(sourceId)) {
+    // 未知来源默认不勾
+    return false;
+  }
+  return true;
+}
+
+export function entriesFromFirstDetect(
+  detected: DetectedLibrarySource[],
+  legacy: LegacyScrobbleContentFlags
+): LibrarySourceListEntry[] {
+  return detected.map((row) => ({
+    id: row.id,
+    enabled: defaultEnabledOnFirstDetect(row.id, legacy),
+    label: row.label,
+    count: row.count,
+    pluginMissing: row.pluginMissing,
+  }));
+}
+
+/**
+ * 再次检测：保留已有行顺序与勾选；新来源追加到底部，默认不勾并标 isNew。
+ */
+export function mergeLibrarySourcesOnRedetect(
+  current: LibrarySourceListEntry[],
+  detected: DetectedLibrarySource[]
+): { entries: LibrarySourceListEntry[]; newCount: number } {
+  const byId = new Map(detected.map((d) => [d.id, d]));
+  const out: LibrarySourceListEntry[] = [];
+  let newCount = 0;
+
+  for (const row of current) {
+    const det = byId.get(row.id);
+    if (det) {
+      out.push({
+        id: row.id,
+        enabled: row.enabled,
+        isNew: row.isNew,
+        label: det.label,
+        count: det.count,
+        pluginMissing: det.pluginMissing,
+      });
+      byId.delete(row.id);
+    } else {
+      out.push({
+        id: row.id,
+        enabled: row.enabled,
+        isNew: row.isNew,
+        label: row.label ?? librarySourceLabel(row.id),
+        count: 0,
+        pluginMissing: row.pluginMissing,
+      });
+    }
+  }
+
+  for (const det of detected) {
+    if (!byId.has(det.id)) continue;
+    out.push({
+      id: det.id,
+      enabled: false,
+      isNew: true,
+      label: det.label,
+      count: det.count,
+      pluginMissing: det.pluginMissing,
+    });
+    newCount += 1;
+    byId.delete(det.id);
+  }
+
+  return { entries: out, newCount };
+}
+
+/** 持久化前去掉 UI 专用字段。 */
+export function librarySourcesForPersistence(
+  entries: LibrarySourceListEntry[]
+): LibrarySourceListEntry[] {
+  return entries.map((e) => ({
+    id: e.id,
+    enabled: e.enabled === true,
+    label: e.label,
+    count: e.count,
+    pluginMissing: e.pluginMissing,
+  }));
+}
+
+export function normalizeLibrarySourcesForStore(
+  raw: unknown
+): LibrarySourceListEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const out: LibrarySourceListEntry[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const o = item as Record<string, unknown>;
+    const id = typeof o.id === "string" ? o.id.trim() : "";
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push({
+      id,
+      enabled: o.enabled === true,
+      label: typeof o.label === "string" ? o.label : undefined,
+      count: typeof o.count === "number" ? o.count : undefined,
+      pluginMissing: o.pluginMissing === true ? true : undefined,
+    });
+  }
+  return out;
+}
+
+/** 播放时：由曲库元数据推导来源 id（与扫描规则一致）。 */
+export function librarySourceIdFromPlayMeta(opts: {
+  songType?: string | null;
+  pluginEntryPath?: string | null;
+}): string | null {
+  return resolveLibrarySourceId({
+    songType: opts.songType,
+    pluginEntryPath: opts.pluginEntryPath,
+  });
+}
+
+export function isLibrarySourceEnabled(
+  sourceId: string,
+  entries: LibrarySourceListEntry[]
+): boolean {
+  const row = entries.find((e) => e.id === sourceId);
+  return row?.enabled === true;
+}
+
+/** 保存名单时同步旧字段（只读兼容）。 */
+export function legacyFlagsFromLibrarySources(
+  entries: LibrarySourceListEntry[],
+  prev: LegacyScrobbleContentFlags
+): LegacyScrobbleContentFlags {
+  const local = entries.find((e) => e.id === LOCAL_SOURCE_ID);
+  const scrobbleLocal = local ? local.enabled : prev.scrobbleLocal !== false;
+  const networkRows = entries.filter((e) => e.id !== LOCAL_SOURCE_ID);
+  const scrobbleNetwork =
+    networkRows.length > 0
+      ? networkRows.some((e) => e.enabled)
+      : prev.scrobbleNetwork !== false;
+  const podcast = entries.find((e) => e.id === "podcast");
+  let skipNetworkWithoutMeta = prev.skipNetworkWithoutMeta !== false;
+  if (podcast) skipNetworkWithoutMeta = !podcast.enabled;
+  return { scrobbleLocal, scrobbleNetwork, skipNetworkWithoutMeta };
+}
+
+/** 解析宿主 GET /api/v1/jsplugins 的多种可能形态。 */
+export function parseInstalledPluginEntryPaths(body: unknown): string[] {
+  const paths = new Set<string>();
+
+  const addFromItem = (item: unknown) => {
+    if (!item || typeof item !== "object") return;
+    const o = item as Record<string, unknown>;
+    const ep =
+      (typeof o.entryPath === "string" && o.entryPath) ||
+      (typeof o.entry_path === "string" && o.entry_path) ||
+      (typeof o.id === "string" && o.id) ||
+      (typeof o.name === "string" && o.name);
+    if (ep && typeof ep === "string") paths.add(ep.trim());
+  };
+
+  if (Array.isArray(body)) {
+    for (const item of body) addFromItem(item);
+    return [...paths];
+  }
+  if (body && typeof body === "object") {
+    const o = body as Record<string, unknown>;
+    const arrays = [o.plugins, o.data, o.items, o.jsplugins];
+    for (const arr of arrays) {
+      if (Array.isArray(arr)) {
+        for (const item of arr) addFromItem(item);
+      }
+    }
+    if (o.entryPath && typeof o.entryPath === "string") paths.add(o.entryPath);
+  }
+  return [...paths];
+}
+
+const DETECT_PAGE_SIZE = 500;
+
+type SongRow = { plugin_entry_path?: string; type?: string };
+
+export async function scanLibrarySourceCounts(
+  listPage: (limit: number, offset: number) => Promise<SongRow[]>
+): Promise<Map<string, number>> {
+  const counts = new Map<string, number>();
+  let offset = 0;
+  for (;;) {
+    const batch = await listPage(DETECT_PAGE_SIZE, offset);
+    if (!Array.isArray(batch) || batch.length === 0) break;
+    for (const s of batch) {
+      if (!s) continue;
+      const id = normalizeLibrarySourceId(s.plugin_entry_path, s.type);
+      if (!id) continue;
+      counts.set(id, (counts.get(id) || 0) + 1);
+    }
+    if (batch.length < DETECT_PAGE_SIZE) break;
+    offset += DETECT_PAGE_SIZE;
+  }
+  return counts;
+}
+
+/** 已安装插件 entryPath：GET {host}/api/v1/jsplugins（插件 JWT）。失败则返回空集（不标未安装误报为全部未装）。 */
+export async function fetchInstalledPluginEntryPaths(): Promise<Set<string> | null> {
+  try {
+    const token = await songloft.plugin.getToken();
+    const host = (await songloft.plugin.getHostUrl()).replace(/\/$/, "");
+    const resp = await fetch(`${host}/api/v1/jsplugins`, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/json",
+      },
+    });
+    if (!resp.ok) {
+      songloft.log.warn(`[lastfm] jsplugins list HTTP ${resp.status}`);
+      return null;
+    }
+    const body = await resp.json();
+    return new Set(parseInstalledPluginEntryPaths(body));
+  } catch (e) {
+    songloft.log.warn(`[lastfm] jsplugins list failed: ${String(e)}`);
+    return null;
+  }
+}
+
+export async function detectLibrarySourcesFromHost(
+  current: LibrarySourceListEntry[],
+  legacy: LegacyScrobbleContentFlags
+): Promise<{
+  entries: LibrarySourceListEntry[];
+  isFirst: boolean;
+  newCount: number;
+  total: number;
+}> {
+  const [counts, installed] = await Promise.all([
+    scanLibrarySourceCounts((limit, offset) => songloft.songs.list({ limit, offset })),
+    fetchInstalledPluginEntryPaths(),
+  ]);
+  const detected = detectedRowsFromCounts(counts, installed);
+  const isFirst = current.length === 0;
+  if (isFirst) {
+    return {
+      entries: entriesFromFirstDetect(detected, legacy),
+      isFirst: true,
+      newCount: 0,
+      total: detected.length,
+    };
+  }
+  const { entries, newCount } = mergeLibrarySourcesOnRedetect(current, detected);
+  return { entries, isFirst: false, newCount, total: detected.length };
+}

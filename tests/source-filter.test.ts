@@ -5,8 +5,11 @@ import {
   isPolicySkipReason,
   isSpokenWordSource,
   normalizeScrobbleSources,
+  resolveLibrarySourceId,
   shouldSkipScrobble,
+  SKIP_REASON_LIBRARY_SOURCE_UNCERTAIN,
   sourcesFromLegacyOnlyMiot,
+  UNTAGGED_NETWORK_SOURCE_ID,
 } from "../src/source-filter";
 
 const bothSources = ["miot", "songloft-player"] as const;
@@ -232,6 +235,117 @@ describe("shouldSkipScrobble / getScrobbleSkipReason", () => {
       })
     ).toBe("未勾选该播放方式");
   });
+
+  it("library source whitelist when active", () => {
+    const list = [
+      { id: "local", enabled: true },
+      { id: "podcast", enabled: false },
+    ];
+    expect(
+      getScrobbleSkipReason({
+        scrobbleLocal: true,
+        scrobbleNetwork: true,
+        scrobbleSources: [...bothSources],
+        librarySourceFilterActive: true,
+        librarySources: list,
+        songType: "remote",
+        playSource: "miot",
+        pluginEntryPath: "podcast",
+      })
+    ).toBe("未勾选该曲库来源");
+    expect(
+      getScrobbleSkipReason({
+        scrobbleLocal: false,
+        scrobbleNetwork: false,
+        scrobbleSources: [...bothSources],
+        librarySourceFilterActive: true,
+        librarySources: list,
+        songType: "local",
+        playSource: "miot",
+        pluginEntryPath: "",
+      })
+    ).toBeNull();
+    expect(
+      getScrobbleSkipReason({
+        scrobbleLocal: true,
+        scrobbleNetwork: true,
+        scrobbleSources: [...bothSources],
+        librarySourceFilterActive: true,
+        librarySources: list,
+        songType: "remote",
+        playSource: "miot",
+        pluginEntryPath: "",
+      })
+    ).toBe("未勾选该曲库来源");
+    expect(
+      getScrobbleSkipReason({
+        scrobbleLocal: true,
+        scrobbleNetwork: true,
+        scrobbleSources: [...bothSources],
+        librarySourceFilterActive: true,
+        librarySources: list,
+        playSource: "miot",
+        pluginEntryPath: "",
+      })
+    ).toBe(SKIP_REASON_LIBRARY_SOURCE_UNCERTAIN);
+    expect(
+      getScrobbleSkipReason({
+        scrobbleLocal: true,
+        scrobbleNetwork: true,
+        scrobbleSources: [...bothSources],
+        librarySourceFilterActive: true,
+        librarySources: [
+          ...list,
+          { id: UNTAGGED_NETWORK_SOURCE_ID, enabled: true },
+        ],
+        songType: "remote",
+        playSource: "miot",
+        pluginEntryPath: "",
+      })
+    ).toBeNull();
+    expect(
+      getScrobbleSkipReason({
+        scrobbleLocal: true,
+        scrobbleNetwork: true,
+        scrobbleSources: [...bothSources],
+        librarySourceFilterActive: true,
+        librarySources: list,
+        songType: "remote",
+        playSource: "miot",
+        pluginEntryPath: "podcast",
+        metaReadFailed: true,
+      })
+    ).toBe(SKIP_REASON_LIBRARY_SOURCE_UNCERTAIN);
+    expect(
+      getScrobbleSkipReason({
+        scrobbleLocal: true,
+        scrobbleNetwork: true,
+        scrobbleSources: [...bothSources],
+        librarySourceFilterActive: true,
+        librarySources: list,
+        songType: "local",
+        playSource: "miot",
+        songNotFound: true,
+      })
+    ).toBe(SKIP_REASON_LIBRARY_SOURCE_UNCERTAIN);
+    expect(
+      getScrobbleSkipReason({
+        scrobbleLocal: true,
+        scrobbleNetwork: true,
+        scrobbleSources: [...bothSources],
+        librarySourceFilterActive: true,
+        librarySources: [
+          ...list,
+          { id: "daily-recommendation", enabled: true },
+        ],
+        songType: "remote",
+        playSource: "miot",
+        isVideo: true,
+        pluginEntryPath: "daily-recommendation",
+        skipNetworkVideo: true,
+      })
+    ).toBe("未记录：这是视频");
+  });
 });
 
 describe("sources helpers", () => {
@@ -269,6 +383,18 @@ describe("isPolicySkipReason", () => {
     expect(isPolicySkipReason("未记录：播客或有声书")).toBe(true);
     expect(isPolicySkipReason("未记录：没有音乐元数据")).toBe(true);
     expect(isPolicySkipReason("未记录：这是视频")).toBe(true);
+    expect(isPolicySkipReason("未勾选该曲库来源")).toBe(true);
+    expect(isPolicySkipReason(SKIP_REASON_LIBRARY_SOURCE_UNCERTAIN)).toBe(true);
     expect(isPolicySkipReason("Last.FM error 33: Subscribers Only")).toBe(false);
+  });
+});
+
+describe("resolveLibrarySourceId", () => {
+  it("does not treat remote/radio empty path as local", () => {
+    expect(resolveLibrarySourceId({ pluginEntryPath: "", songType: "remote" })).toBe(
+      UNTAGGED_NETWORK_SOURCE_ID
+    );
+    expect(resolveLibrarySourceId({ pluginEntryPath: "", songType: "local" })).toBe("local");
+    expect(resolveLibrarySourceId({ pluginEntryPath: "", songType: undefined })).toBeNull();
   });
 });
