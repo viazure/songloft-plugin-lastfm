@@ -458,3 +458,23 @@ describe("status bar does not show a leftover 最近失败 banner", () => {
     expect(selectRecentRecords(all, "preview")[0]).toBe(fail);
   });
 });
+
+describe("settings page startup", () => {
+  it("only calls defined helpers before loading status and settings", () => {
+    const app = readFileSync(resolve(process.cwd(), "static/js/app.js"), "utf8");
+    expect(app).not.toMatch(/\bapplyNetworkFineFilterVisibility\b/);
+    const init = app.match(
+      /document\.addEventListener\("DOMContentLoaded", \(\) => \{([\s\S]*?)\n\}\);/
+    )?.[1];
+    expect(init).toContain("refresh()");
+    const defined = new Set(
+      [...app.matchAll(/(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(/g)].map((m) => m[1])
+    );
+    const called = [...init!.matchAll(/(?<![.\w$])([A-Za-z_$][\w$]*)\s*\(/g)].map((m) => m[1]);
+    const builtins = new Set(["String", "Number", "Boolean", "Object", "Array", "JSON"]);
+    const missing = [
+      ...new Set(called.filter((name) => !defined.has(name) && !builtins.has(name))),
+    ];
+    expect(missing).toEqual([]);
+  });
+});

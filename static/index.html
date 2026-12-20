@@ -291,6 +291,14 @@
     }
     .scrobble-row:last-child { border-bottom: 0; }
     .scrobble-row .meta { font-size: .8rem; color: var(--muted); }
+    .scrobble-row .row-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+    .scrobble-row .btn-retry {
+      font-size: .8rem;
+      padding: 4px 10px;
+      min-height: 0;
+      border-radius: 8px;
+    }
+    .scrobble-row .retry-hint { font-size: .75rem; color: var(--muted); max-width: 14rem; text-align: right; }
     .scrobble-row .reason { grid-column: 1 / -1; font-size: .85rem; color: var(--danger); }
     .scrobble-row .reason.skip { color: var(--warn); }
     .scrobble-row.is-skip .badge.warn {
@@ -354,6 +362,125 @@
     .source-empty-sub { margin: 4px 0 0; font-size: .92rem; }
     .source-list-hints { margin: 0 0 6px; font-size: .85rem; line-height: 1.45; }
     .source-list-hints p { margin: 0 0 2px; }
+    .source-summary-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px 12px;
+      margin: 2px 0 4px;
+      min-height: 44px;
+    }
+    .source-summary-loading { font-size: .92rem; color: var(--muted); margin: 4px 0; }
+    .source-none-enabled { margin: 0; font-size: .92rem; flex: 1; min-width: 0; }
+    .source-summary-main {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      flex: 1;
+      min-width: 0;
+    }
+    .source-icon-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      flex: 1;
+      min-width: 0;
+    }
+    .source-icon-wrap {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 24px;
+      height: 24px;
+      border-radius: 4px;
+      color: var(--muted);
+      flex: none;
+    }
+    .source-icon-wrap svg { width: 22px; height: 22px; display: block; }
+    .source-icon-wrap img {
+      width: 22px;
+      height: 22px;
+      display: block;
+      object-fit: contain;
+      border-radius: 4px;
+    }
+    .source-icon-fallback {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 22px;
+      height: 22px;
+      font-size: .72rem;
+      font-weight: 700;
+      line-height: 1;
+      letter-spacing: -.02em;
+      text-transform: uppercase;
+      border: 1px solid var(--border);
+      border-radius: 3px;
+      box-shadow: none;
+      color: var(--muted);
+    }
+    .visually-hidden {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+    #btnEditSources {
+      flex: none;
+      padding: 8px 14px;
+      min-height: 44px;
+      box-shadow: none;
+    }
+    #dialogLibrarySources {
+      border: 1px solid var(--border);
+      border-radius: 0;
+      padding: 0;
+      max-width: min(34rem, 96vw);
+      width: 100%;
+      box-shadow: none;
+      background: var(--card);
+      color: inherit;
+    }
+    #dialogLibrarySources::backdrop { background: rgba(0, 0, 0, .32); }
+    .lib-src-dialog-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 14px 16px 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    .lib-src-dialog-head h3 { margin: 0; font-size: 1rem; font-weight: 650; }
+    .lib-src-dialog-body { padding: 8px 16px 0; max-height: min(60vh, 24rem); overflow: auto; }
+    .lib-src-dialog-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 12px 16px 14px;
+      border-top: 1px solid var(--border);
+      justify-content: flex-end;
+    }
+    .lib-src-dialog-actions .spacer { flex: 1; min-width: 8px; }
+    .lib-src-dialog-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin: 0 0 8px;
+    }
+    .lib-src-dialog-toolbar button {
+      padding: 6px 12px;
+      min-height: 36px;
+      font-size: .85rem;
+      box-shadow: none;
+    }
     .source-list {
       display: flex;
       flex-direction: column;
@@ -362,19 +489,27 @@
     }
     .source-item {
       display: grid;
-      grid-template-columns: 20px 1fr auto;
+      grid-template-columns: 20px 28px 1fr auto;
       gap: 10px;
       align-items: center;
       padding: 10px 4px;
       min-height: 44px;
       box-sizing: border-box;
-      border-radius: 8px;
+      border-radius: 0;
       border-bottom: 1px solid var(--border);
       cursor: pointer;
       font-size: .95rem;
+      background: transparent;
+      box-shadow: none;
     }
     .source-item:last-child { border-bottom: 0; }
-    .source-item:hover:not(:has(input:disabled)) { background: var(--hover); }
+    .source-item:hover:not(:has(input:disabled)) { background: transparent; }
+    .source-item:has(input:focus-visible) {
+      outline: none;
+      box-shadow: none;
+      background: transparent;
+    }
+    .source-item:has(input:disabled) { cursor: not-allowed; }
     .source-item input[type=checkbox] {
       margin: 0;
       width: 20px;
@@ -431,6 +566,20 @@
       outline: none;
     }
     .filter-row:has(input:focus-visible) input { outline: none; }
+    .filter-grid .filter-row {
+      border-radius: 0;
+      background: transparent;
+    }
+    .filter-grid .filter-row:hover:not(:has(input:disabled)) {
+      background: transparent;
+    }
+    .filter-grid .filter-row:has(input:focus-visible) {
+      box-shadow: none;
+    }
+    .filter-grid .filter-row:has(input:focus-visible) input {
+      outline: 3px solid var(--focus-ring);
+      outline-offset: 2px;
+    }
     .filter-row:has(input:disabled) { cursor: not-allowed; }
     .filter-row input:disabled {
       opacity: 1;
@@ -644,11 +793,14 @@
               <p class="muted source-empty-sub" id="sourceEmptySub">还没检测并保存来源名单，现在仍按原来的规则记录。</p>
             </div>
             <div id="sourceWithList" class="hidden">
-              <div class="source-list-hints muted" id="sourceListHints">
-                <p>勾上的来源会记录，没勾的不记录。</p>
-                <p>数量是曲库里的首数。</p>
+              <p id="sourceSummaryLoading" class="source-summary-loading hidden">正在加载…</p>
+              <div id="sourceSummary" class="source-summary-row hidden">
+                <div class="source-summary-main">
+                  <p id="sourceNoneEnabled" class="source-none-enabled muted hidden">没有勾选的来源</p>
+                  <div id="sourceIconStrip" class="source-icon-strip" role="list" aria-label="已勾选的曲库来源"></div>
+                </div>
+                <button type="button" class="secondary" id="btnEditSources">编辑</button>
               </div>
-              <div class="source-list" id="sourceList" role="group" aria-label="曲库来源名单"></div>
             </div>
             <div class="skip-video-block">
               <label class="filter-row" for="skipNetworkVideo">
@@ -952,6 +1104,7 @@
       <button type="button" class="secondary view-toggle" id="btnRecentPreview" aria-pressed="true">最近 5 条</button>
       <button type="button" class="secondary view-toggle" id="btnRecentAll" aria-pressed="false">展开全部</button>
       <button type="button" class="secondary view-toggle" id="btnRecentFailed" aria-pressed="false">仅看失败</button>
+      <button type="button" class="secondary hidden" id="btnRetryAllScrobbles">全部补推</button>
       <button type="button" class="secondary" id="btnReloadScrobbles">刷新</button>
     </div>
     <div id="scrobbleList" class="scrobble-list"><div class="scrobble-empty">加载中…</div></div>
@@ -1021,6 +1174,28 @@
       <pre id="logBox">-</pre>
     </div>
   </details>
+
+  <dialog id="dialogLibrarySources" aria-labelledby="dialogLibrarySourcesTitle">
+    <div class="lib-src-dialog-head">
+      <h3 id="dialogLibrarySourcesTitle">记录哪些曲库来源</h3>
+    </div>
+    <div class="lib-src-dialog-body">
+      <div class="source-list-hints muted" id="sourceListHints">
+        <p>勾上的来源会记录，没勾的不记录。</p>
+        <p>数量是曲库里的首数。</p>
+      </div>
+      <div class="lib-src-dialog-toolbar">
+        <button type="button" class="secondary" id="btnLibrarySourcesSelectAll">全选</button>
+        <button type="button" class="secondary" id="btnLibrarySourcesSelectNone">全不选</button>
+      </div>
+      <div class="source-list" id="sourceList" role="group" aria-label="曲库来源名单"></div>
+    </div>
+    <div class="lib-src-dialog-actions">
+      <span class="spacer" aria-hidden="true"></span>
+      <button type="button" class="secondary" id="btnLibrarySourcesClose">关闭</button>
+      <button type="button" class="secondary" id="btnLibrarySourcesSave">保存</button>
+    </div>
+  </dialog>
 
   <div id="flash" class="toast" role="status" aria-live="polite"></div>
   <script src="js/app.js"></script>

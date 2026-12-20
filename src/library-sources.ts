@@ -12,7 +12,7 @@ export const LOCAL_SOURCE_ID = "local";
 export const LIBRARY_SOURCE_LABELS: Record<string, string> = {
   local: "本地",
   [UNTAGGED_NETWORK_SOURCE_ID]: "未标明来源的网络歌曲",
-  "daily-recommendation": "网易云每日推荐",
+  "daily-recommendation": "网易云音乐",
   podcast: "播客",
   "bbc-learning-english": "BBC Learning English",
   bili: "哔哩哔哩",
@@ -219,10 +219,16 @@ export function normalizeLibrarySourcesForStore(
     const id = typeof o.id === "string" ? o.id.trim() : "";
     if (!id || seen.has(id)) continue;
     seen.add(id);
+    const label =
+      id in LIBRARY_SOURCE_LABELS
+        ? librarySourceLabel(id)
+        : typeof o.label === "string"
+          ? o.label
+          : undefined;
     out.push({
       id,
       enabled: o.enabled === true,
-      label: typeof o.label === "string" ? o.label : undefined,
+      label,
       count: typeof o.count === "number" ? o.count : undefined,
       pluginMissing: o.pluginMissing === true ? true : undefined,
     });
@@ -267,36 +273,79 @@ export function legacyFlagsFromLibrarySources(
   return { scrobbleLocal, scrobbleNetwork, skipNetworkWithoutMeta };
 }
 
-/** 解析宿主 GET /api/v1/jsplugins 的多种可能形态。 */
-export function parseInstalledPluginEntryPaths(body: unknown): string[] {
-  const paths = new Set<string>();
+function entryPathFromPluginItem(o: Record<string, unknown>): string {
+  const ep =
+    (typeof o.entryPath === "string" && o.entryPath) ||
+    (typeof o.entry_path === "string" && o.entry_path) ||
+    (typeof o.id === "string" && o.id) ||
+    (typeof o.name === "string" && o.name);
+  return typeof ep === "string" ? ep.trim() : "";
+}
 
-  const addFromItem = (item: unknown) => {
-    if (!item || typeof item !== "object") return;
-    const o = item as Record<string, unknown>;
-    const ep =
-      (typeof o.entryPath === "string" && o.entryPath) ||
-      (typeof o.entry_path === "string" && o.entry_path) ||
-      (typeof o.id === "string" && o.id) ||
-      (typeof o.name === "string" && o.name);
-    if (ep && typeof ep === "string") paths.add(ep.trim());
-  };
+export function isSafePluginEntryPath(entryPath: string): boolean {
+  if (!entryPath || entryPath.length > 128) return false;
+  if (entryPath.includes("..") || entryPath.includes("/") || entryPath.includes("\\")) {
+    return false;
+  }
+  return /^[\w.-]+$/.test(entryPath);
+}
 
+/** icon 为相对 static/ 的文件名，不得含路径片段。 */
+export function isSafePluginIconFilename(icon: string): boolean {
+  if (!icon || icon.length > 200) return false;
+  if (icon.includes("/") || icon.includes("\\") || icon.includes("..")) return false;
+  return /^[\w.-]+$/.test(icon);
+}
+
+function forEachPluginListItem(body: unknown, fn: (item: unknown) => void): void {
   if (Array.isArray(body)) {
-    for (const item of body) addFromItem(item);
-    return [...paths];
+    for (const item of body) fn(item);
+    return;
   }
   if (body && typeof body === "object") {
     const o = body as Record<string, unknown>;
     const arrays = [o.plugins, o.data, o.items, o.jsplugins];
     for (const arr of arrays) {
       if (Array.isArray(arr)) {
-        for (const item of arr) addFromItem(item);
+        for (const item of arr) fn(item);
       }
     }
-    if (o.entryPath && typeof o.entryPath === "string") paths.add(o.entryPath);
+    if (o.entryPath && typeof o.entryPath === "string") {
+      fn({ entryPath: o.entryPath });
+    }
   }
+}
+
+/** 解析宿主 GET /api/v1/jsplugins 的多种可能形态。 */
+export function parseInstalledPluginEntryPaths(body: unknown): string[] {
+  const paths = new Set<string>();
+
+  const addFromItem = (item: unknown) => {
+    if (!item || typeof item !== "object") return;
+    const ep = entryPathFromPluginItem(item as Record<string, unknown>);
+    if (ep) paths.add(ep);
+  };
+
+  forEachPluginListItem(body, addFromItem);
   return [...paths];
+}
+
+/** entryPath → icon 文件名（相对插件 static/）。非法项丢弃。 */
+export function parseInstalledPluginIcons(body: unknown): Record<string, string> {
+  const icons: Record<string, string> = {};
+
+  const addFromItem = (item: unknown) => {
+    if (!item || typeof item !== "object") return;
+    const o = item as Record<string, unknown>;
+    const ep = entryPathFromPluginItem(o);
+    if (!isSafePluginEntryPath(ep)) return;
+    const icon = typeof o.icon === "string" ? o.icon.trim() : "";
+    if (!isSafePluginIconFilename(icon)) return;
+    icons[ep] = icon;
+  };
+
+  forEachPluginListItem(body, addFromItem);
+  return icons;
 }
 
 const DETECT_PAGE_SIZE = 500;
@@ -324,7 +373,7 @@ export async function scanLibrarySourceCounts(
 }
 
 /** 已安装插件 entryPath：GET {host}/api/v1/jsplugins（插件 JWT）。失败则返回空集（不标未安装误报为全部未装）。 */
-export async function fetchInstalledPluginEntryPaths(): Promise<Set<string> | null> {
+async function fetchJspluginsJson(): Promise<unknown | null> {
   try {
     const token = await songloft.plugin.getToken();
     const host = (await songloft.plugin.getHostUrl()).replace(/\/$/, "");
@@ -339,12 +388,24 @@ export async function fetchInstalledPluginEntryPaths(): Promise<Set<string> | nu
       songloft.log.warn(`[lastfm] jsplugins list HTTP ${resp.status}`);
       return null;
     }
-    const body = await resp.json();
-    return new Set(parseInstalledPluginEntryPaths(body));
+    return await resp.json();
   } catch (e) {
     songloft.log.warn(`[lastfm] jsplugins list failed: ${String(e)}`);
     return null;
   }
+}
+
+export async function fetchInstalledPluginEntryPaths(): Promise<Set<string> | null> {
+  const body = await fetchJspluginsJson();
+  if (body == null) return null;
+  return new Set(parseInstalledPluginEntryPaths(body));
+}
+
+/** 插件来源图标映射；拉取失败时返回空对象。 */
+export async function fetchInstalledPluginIcons(): Promise<Record<string, string>> {
+  const body = await fetchJspluginsJson();
+  if (body == null) return {};
+  return parseInstalledPluginIcons(body);
 }
 
 export async function detectLibrarySourcesFromHost(

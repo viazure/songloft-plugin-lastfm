@@ -18,12 +18,14 @@ import {
   saveLovedSchedule,
   saveStatsSchedule,
 } from "./store";
+import { initScrobbleRetry, stopScrobbleRetryTimer } from "./scrobble-retry";
 
 async function onInit(): Promise<void> {
   const settings = await loadSettings();
   const status = publicStatus(settings);
   await refreshScrobbler();
   subscribePlayEvents();
+  await initScrobbleRetry();
 
   // Loved schedule: plugin-local timer only (not keep-alive / miot cron).
   lovedScheduler.setPersist(async (st) => {
@@ -99,6 +101,7 @@ async function onInit(): Promise<void> {
 }
 
 async function onDeinit(): Promise<void> {
+  stopScrobbleRetryTimer();
   lovedScheduler.dispose();
   statsScheduler.dispose();
   unsubscribePlayEvents();

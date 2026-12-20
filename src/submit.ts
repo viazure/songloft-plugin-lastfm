@@ -158,6 +158,30 @@ export async function submitListenFanout(
   };
 }
 
+/** Scrobble only to the given accounts (used by offline retry queue). */
+export async function submitScrobbleToAccounts(
+  accounts: AccountId[],
+  listen: Listen
+): Promise<TargetSubmitResult[]> {
+  const settings = await loadSettings();
+  await refreshAccountClients(settings);
+  const results: TargetSubmitResult[] = [];
+  for (const account of accounts) {
+    const result = await submitOne(account, "scrobble", listen);
+    results.push(result);
+    const label = accountLabel(account);
+    if (result.ok) {
+      await appendLog("info", `scrobble-retry → ${label}: ${listen.artist} - ${listen.title}`);
+    } else {
+      await appendLog(
+        "error",
+        `scrobble-retry → ${label} failed: ${result.reason || "未知错误"}`
+      );
+    }
+  }
+  return results;
+}
+
 async function loveOne(
   account: AccountId,
   kind: "love" | "unlove",

@@ -69,6 +69,7 @@ import {
 } from "./source-filter";
 import {
   detectLibrarySourcesFromHost,
+  fetchInstalledPluginIcons,
   legacyFlagsFromLibrarySources,
   librarySourcesForPersistence,
   normalizeLibrarySourcesForStore,
@@ -166,6 +167,11 @@ router.get("/api/status", async () => {
     message: statusMessage(settings),
     lastPlay: getLastPlayCache(),
   });
+});
+
+router.get("/api/library-sources/icons", async () => {
+  const icons = await fetchInstalledPluginIcons();
+  return jsonResponse({ ok: true, icons });
 });
 
 router.post("/api/library-sources/detect", async (req) => {
@@ -638,7 +644,37 @@ router.get("/api/log", async () => {
 /** Recent structured scrobble attempts (newest last; UI may reverse). */
 router.get("/api/scrobbles", async () => {
   const records = await loadScrobbleRecords();
-  return jsonResponse({ ok: true, records, max: 20 });
+  const { buildScrobbleApiPayload } = await import("./scrobble-retry");
+  const payload = await buildScrobbleApiPayload(records);
+  return jsonResponse({ ok: true, max: 20, ...payload });
+});
+
+router.post("/api/scrobbles/retry", async (req) => {
+  const body = readJson(req);
+  const key = typeof body.key === "string" ? body.key.trim() : "";
+  const id = typeof body.id === "string" ? body.id.trim() : key;
+  if (!id) return jsonResponse({ ok: false, error: "缺少记录 id" }, 400);
+  const records = await loadScrobbleRecords();
+  const { retryScrobbleRecord } = await import("./scrobble-retry");
+  const result = await retryScrobbleRecord(id, records);
+  if (!result.ok) {
+    return jsonResponse(
+      { ok: false, error: result.error || "补推失败", expired: result.expired === true },
+      400
+    );
+  }
+  return jsonResponse({
+    ok: true,
+    success: result.success === true,
+    reason: result.reason,
+  });
+});
+
+router.post("/api/scrobbles/retry-all", async () => {
+  const records = await loadScrobbleRecords();
+  const { retryAllScrobbleRecords } = await import("./scrobble-retry");
+  const result = await retryAllScrobbleRecords(records);
+  return jsonResponse({ ok: true, succeeded: result.succeeded, remaining: result.remaining });
 });
 
 /** Manual dry-run helpers for when speaker play events are not used yet. */

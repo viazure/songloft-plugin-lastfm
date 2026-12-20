@@ -7,7 +7,11 @@ import {
   legacyFlagsFromLibrarySources,
   mergeLibrarySourcesOnRedetect,
   normalizeLibrarySourceId,
+  normalizeLibrarySourcesForStore,
   parseInstalledPluginEntryPaths,
+  parseInstalledPluginIcons,
+  isSafePluginIconFilename,
+  librarySourceLabel,
 } from "../src/library-sources";
 import { UNTAGGED_NETWORK_SOURCE_ID } from "../src/source-filter";
 
@@ -176,5 +180,39 @@ describe("parseInstalledPluginEntryPaths", () => {
     expect(
       parseInstalledPluginEntryPaths({ plugins: [{ entryPath: "daily-recommendation" }] })
     ).toEqual(["daily-recommendation"]);
+  });
+});
+
+describe("parseInstalledPluginIcons", () => {
+  it("extracts safe entryPath to icon map and drops invalid icons", () => {
+    expect(
+      parseInstalledPluginIcons({
+        plugins: [
+          { entry_path: "daily-recommendation", icon: "icon.abc123.svg" },
+          { entry_path: "bili", icon: "../evil.svg" },
+          { entry_path: "podcast", icon: "icon.svg" },
+        ],
+      })
+    ).toEqual({
+      "daily-recommendation": "icon.abc123.svg",
+      podcast: "icon.svg",
+    });
+  });
+
+  it("rejects icon paths with slashes", () => {
+    expect(isSafePluginIconFilename("subdir/icon.svg")).toBe(false);
+    expect(isSafePluginIconFilename("icon.svg")).toBe(true);
+  });
+});
+
+describe("normalizeLibrarySourcesForStore labels", () => {
+  it("uses current display name for known ids regardless of persisted label", () => {
+    const rows = normalizeLibrarySourcesForStore([
+      { id: "daily-recommendation", enabled: true, label: "网易云每日推荐", count: 3 },
+      { id: "custom-plugin", enabled: false, label: "我的插件" },
+    ]);
+    expect(rows[0].label).toBe(librarySourceLabel("daily-recommendation"));
+    expect(rows[0].label).toBe("网易云音乐");
+    expect(rows[1].label).toBe("我的插件");
   });
 });

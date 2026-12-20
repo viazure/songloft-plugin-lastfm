@@ -295,6 +295,7 @@ export async function loadLog(): Promise<LogEntry[]> {
 
 /** Structured recent scrobble attempts for the settings observation panel. */
 export interface ScrobbleRecord {
+  id?: string;
   ts: number;
   title: string;
   artist: string;
@@ -302,8 +303,16 @@ export interface ScrobbleRecord {
   /** Human-readable failure reason (never secrets). Optional path hint on success. */
   reason?: string;
   source?: string;
-  /** early-threshold | finish | skip | switch | replay | nowplaying | test | love | unlove | loved_playlist_sync | loved_writeback | stats_sync */
+  /** early-threshold | finish | skip | switch | replay | nowplaying | test | love | unlove | loved_playlist_sync | loved_writeback | stats_sync | retry */
   path?: string;
+  startedAtSec?: number;
+  album?: string;
+  durationSec?: number;
+  songId?: number;
+}
+
+export function newScrobbleRecordId(): string {
+  return `sr-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
 /** Pure ring-buffer append (newest at end); keeps at most `max` entries. */
@@ -438,6 +447,15 @@ function normalizeRecord(raw: unknown): ScrobbleRecord | null {
   }
   if (typeof o.source === "string" && o.source) rec.source = o.source;
   if (typeof o.path === "string" && o.path) rec.path = o.path;
+  if (typeof o.id === "string" && o.id) rec.id = o.id;
+  if (typeof o.album === "string" && o.album) rec.album = o.album;
+  if (typeof o.startedAtSec === "number" && Number.isFinite(o.startedAtSec)) {
+    rec.startedAtSec = o.startedAtSec;
+  }
+  if (typeof o.durationSec === "number" && Number.isFinite(o.durationSec)) {
+    rec.durationSec = o.durationSec;
+  }
+  if (typeof o.songId === "number" && Number.isFinite(o.songId)) rec.songId = o.songId;
   return rec;
 }
 
@@ -453,6 +471,7 @@ export async function loadScrobbleRecords(): Promise<ScrobbleRecord[]> {
 }
 
 export async function appendScrobbleRecord(input: {
+  id?: string;
   title: string;
   artist: string;
   ok: boolean;
@@ -460,15 +479,24 @@ export async function appendScrobbleRecord(input: {
   source?: string;
   path?: string;
   ts?: number;
+  startedAtSec?: number;
+  album?: string;
+  durationSec?: number;
+  songId?: number;
 }): Promise<ScrobbleRecord[]> {
   const list = await loadScrobbleRecords();
   const entry: ScrobbleRecord = {
+    id: input.id ?? newScrobbleRecordId(),
     ts: input.ts ?? Date.now(),
     title: input.title || "Unknown",
     artist: input.artist || "Unknown",
     ok: !!input.ok,
     source: input.source,
     path: input.path,
+    startedAtSec: input.startedAtSec,
+    album: input.album,
+    durationSec: input.durationSec,
+    songId: input.songId,
   };
   if (!input.ok) {
     entry.reason = sanitizeReason(input.reason || "未知错误");

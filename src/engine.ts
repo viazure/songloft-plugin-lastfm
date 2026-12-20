@@ -20,6 +20,7 @@ import {
   submitListenFanout,
   summarizeFanout,
 } from "./submit";
+import { drainAfterPlayEvent, enqueueFromFanout } from "./scrobble-retry";
 
 /** In-flight track state for threshold / dedupe. */
 interface ActivePlay {
@@ -173,6 +174,7 @@ async function doScrobble(
   const run = (async () => {
     if (play.scrobbled) return;
     const fanout = await submitListenFanout("scrobble", toListen(play));
+    const listen = toListen(play);
     if (!fanout.anyReady) {
       songloft.log.info(`[lastfm] skip scrobble (${reason}): not connected`);
       await appendScrobbleRecord({
@@ -182,6 +184,10 @@ async function doScrobble(
         reason: "尚未连接账号",
         source: play.source,
         path: reason,
+        startedAtSec: play.startedAtSec,
+        album: play.album,
+        durationSec: play.durationSec > 0 ? play.durationSec : undefined,
+        songId: play.songId,
       });
       await appendLog("warn", `scrobble skipped (not connected): ${play.artist} - ${play.title}`);
       return;
@@ -190,12 +196,23 @@ async function doScrobble(
       play.scrobbled = true;
       clearEarly(play);
       const failSummary = summarizeFanout(fanout.results);
-      await appendScrobbleRecord({
+      const saved = await appendScrobbleRecord({
         title: play.title,
         artist: play.artist,
         ok: true,
         reason: failSummary || undefined,
         source: play.source,
+        path: reason,
+        startedAtSec: play.startedAtSec,
+        album: play.album,
+        durationSec: play.durationSec > 0 ? play.durationSec : undefined,
+        songId: play.songId,
+      });
+      const recordId = saved[saved.length - 1]?.id;
+      await enqueueFromFanout({
+        recordId,
+        listen,
+        results: fanout.results,
         path: reason,
       });
       await appendLog(
@@ -205,12 +222,23 @@ async function doScrobble(
       songloft.log.info(`[lastfm] scrobble ${play.artist} - ${play.title} (${reason})`);
     } else {
       const msg = summarizeFanout(fanout.results) || "记录失败";
-      await appendScrobbleRecord({
+      const saved = await appendScrobbleRecord({
         title: play.title,
         artist: play.artist,
         ok: false,
         reason: msg,
         source: play.source,
+        path: reason,
+        startedAtSec: play.startedAtSec,
+        album: play.album,
+        durationSec: play.durationSec > 0 ? play.durationSec : undefined,
+        songId: play.songId,
+      });
+      const recordId = saved[saved.length - 1]?.id;
+      await enqueueFromFanout({
+        recordId,
+        listen,
+        results: fanout.results,
         path: reason,
       });
       await appendLog("error", `scrobble failed: ${msg}`);
@@ -464,6 +492,7 @@ export function subscribePlayEvents(): void {
   songloft.events.onPlayEvent(async (event: PlayEvent) => {
     try {
       await handlePlayEvent(event);
+      await drainAfterPlayEvent();
     } catch (e) {
       songloft.log.error(`[lastfm] play handler: ${String(e)}`);
     }

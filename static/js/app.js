@@ -85,7 +85,7 @@ function escapeHtml(s) {
     .replace(/"/g, "&quot;");
 }
 
-const recentView = { mode: "preview", records: [] };
+const recentView = { mode: "preview", records: [], recordRetry: {}, retryMeta: null };
 const PREVIEW_COUNT = 5;
 
 function renderScrobbles(records) {
@@ -105,8 +105,11 @@ function renderScrobbles(records) {
   if (!list.length) {
     box.innerHTML = '<div class="scrobble-empty">没有符合条件的记录。</div>';
   } else {
+    const retryMap = recentView.recordRetry || {};
     box.innerHTML = list.map((r) => {
       const ok = !!r.ok;
+      const rowKey = r.id || ("legacy:" + r.ts + "|" + r.title + "|" + r.artist);
+      const retrySt = retryMap[rowKey] || retryMap[r.id] || null;
       const rawReason = r.reason ? stripSecrets(String(r.reason)) : "";
       const isSkip =
         !ok &&
@@ -131,14 +134,40 @@ function renderScrobbles(records) {
             : "") +
           "</div>"
         : "";
+      const showRetry = retrySt && retrySt.canRetry && !isSkip && (!ok || (retrySt.pending && retrySt.pending.length));
+      const retryBtn = showRetry
+          ? '<button type="button" class="secondary btn-retry" data-retry-key="' +
+            escapeHtml(rowKey) +
+            '">重试</button>'
+          : "";
+      const retryHint =
+        retrySt && retrySt.hint && (showRetry || (!ok && !isSkip))
+          ? '<span class="retry-hint">' + escapeHtml(retrySt.hint) + "</span>"
+          : "";
       return (
         '<div class="scrobble-row' + (ok ? "" : isSkip ? " is-skip" : " is-fail") + '">' +
           "<div>" + title + '<div class="meta">' + meta + "</div></div>" +
-          "<div>" + badge + "</div>" +
+          '<div class="row-actions">' + badge + retryBtn + retryHint + "</div>" +
           reason +
         "</div>"
       );
     }).join("");
+    box.querySelectorAll(".btn-retry").forEach((btn) => {
+      btn.onclick = () => {
+        const key = btn.getAttribute("data-retry-key");
+        if (!key) return;
+        apiPost("/api/scrobbles/retry", { key: key, id: key })
+          .then((res) => {
+            if (!res.ok) throw new Error(res.error || "补推失败");
+            return loadScrobbles().then(() => res);
+          })
+          .then((res) => {
+            if (res.success) setFlash("补推成功", "ok");
+            else setFlash("仍未成功：" + friendlyLogMessage(res.reason || "请稍后再试"), "warn");
+          })
+          .catch((e) => setFlash("补推失败: " + friendlyLogMessage(e.message), "err"));
+      };
+    });
   }
 
   syncRecentToolbar();
@@ -148,9 +177,19 @@ function syncRecentToolbar() {
   const preview = $("btnRecentPreview");
   const allBtn = $("btnRecentAll");
   const failBtn = $("btnRecentFailed");
+  const retryAll = $("btnRetryAllScrobbles");
   if (preview) preview.setAttribute("aria-pressed", recentView.mode === "preview" ? "true" : "false");
   if (allBtn) allBtn.setAttribute("aria-pressed", recentView.mode === "all" ? "true" : "false");
   if (failBtn) failBtn.setAttribute("aria-pressed", recentView.mode === "failed" ? "true" : "false");
+  const n = recentView.retryMeta && recentView.retryMeta.retryAllCount;
+  if (retryAll) {
+    if (n > 0) {
+      retryAll.classList.remove("hidden");
+      retryAll.textContent = "全部补推（" + n + "）";
+    } else {
+      retryAll.classList.add("hidden");
+    }
+  }
 }
 
 function updateLoveCurrent(lastPlay) {
@@ -186,6 +225,11 @@ let librarySourceDetecting = false;
 let librarySourceHasList = false;
 let librarySourceSavedActive = false;
 let legacyContentHint = { local: true, network: true };
+let librarySourceIconMap = {};
+let librarySourceDialogBaseline = null;
+
+const LIBRARY_LOCAL_SOURCE_ID = "local";
+const LIBRARY_UNTAGGED_NETWORK_ID = "@untagged-network";
 
 function cloneLibrarySources(list) {
   return (list || []).map(function (s) {
@@ -230,6 +274,128 @@ function escapeHtml(text) {
     .replace(/"/g, "&quot;");
 }
 
+async function loadLibrarySourceIcons() {
+  try {
+    const res = await apiGet("/api/library-sources/icons");
+    if (res && res.ok === true && res.icons && typeof res.icons === "object") {
+      librarySourceIconMap = res.icons;
+    }
+  } catch (_) {
+    /* 图标可选，失败不打扰用户 */
+  }
+}
+
+function librarySourceDisplayLabel(src) {
+  return src.label || src.id;
+}
+
+function librarySourceIconTooltip(src) {
+  const name = librarySourceDisplayLabel(src);
+  return typeof src.count === "number" ? name + " · " + src.count + " 首" : name;
+}
+
+function librarySourceFallbackLetter(label) {
+  const t = String(label || "?").trim();
+  return t ? t.charAt(0).toUpperCase() : "?";
+}
+
+function createLibrarySourceIconNode(src) {
+  const wrap = document.createElement("span");
+  wrap.className = "source-icon-wrap";
+  const id = src.id;
+  const label = librarySourceDisplayLabel(src);
+
+  const setFallback = function () {
+    const fb = document.createElement("span");
+    fb.className = "source-icon-fallback";
+    fb.textContent = librarySourceFallbackLetter(label);
+    wrap.replaceChildren(fb);
+  };
+
+  if (id === LIBRARY_LOCAL_SOURCE_ID) {
+    wrap.innerHTML =
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>';
+  } else if (id === LIBRARY_UNTAGGED_NETWORK_ID) {
+    wrap.innerHTML =
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>';
+  } else {
+    const iconFile = librarySourceIconMap[id];
+    if (iconFile) {
+      const img = document.createElement("img");
+      img.src =
+        "../" + encodeURIComponent(id) + "/static/" + encodeURIComponent(iconFile);
+      img.alt = "";
+      img.width = 22;
+      img.height = 22;
+      img.decoding = "async";
+      img.addEventListener("error", setFallback);
+      wrap.appendChild(img);
+    } else {
+      setFallback();
+    }
+  }
+  return wrap;
+}
+
+function isLibrarySourceDialogOpen() {
+  const d = $("dialogLibrarySources");
+  return !!(d && d.open);
+}
+
+function updateLibrarySourceDialogActions() {
+  const connected = connectionState((lastStatus && lastStatus.status) || {}) === "connected";
+  ["btnLibrarySourcesSelectAll", "btnLibrarySourcesSelectNone", "btnLibrarySourcesSave"].forEach(function (id) {
+    const b = $(id);
+    if (b) b.disabled = !connected;
+  });
+}
+
+function renderLibrarySourceSummary() {
+  const loadingEl = $("sourceSummaryLoading");
+  const summaryEl = $("sourceSummary");
+  const strip = $("sourceIconStrip");
+  const noneEl = $("sourceNoneEnabled");
+  const busy =
+    $("section-scrobble-filter") &&
+    $("section-scrobble-filter").getAttribute("aria-busy") === "true";
+
+  if (!strip) return;
+
+  if (busy) {
+    if (loadingEl) loadingEl.classList.remove("hidden");
+    if (summaryEl) summaryEl.classList.add("hidden");
+    if (noneEl) noneEl.classList.add("hidden");
+    return;
+  }
+  if (loadingEl) loadingEl.classList.add("hidden");
+
+  const enabled = librarySourceDraft.filter(function (s) {
+    return s.enabled;
+  });
+
+  if (summaryEl) summaryEl.classList.remove("hidden");
+
+  if (enabled.length === 0) {
+    strip.replaceChildren();
+    if (noneEl) noneEl.classList.remove("hidden");
+    return;
+  }
+  if (noneEl) noneEl.classList.add("hidden");
+
+  strip.replaceChildren();
+  enabled.forEach(function (src) {
+    const item = document.createElement("span");
+    item.setAttribute("role", "listitem");
+    item.title = librarySourceIconTooltip(src);
+    item.appendChild(createLibrarySourceIconNode(src));
+    const a11y = document.createElement("span");
+    a11y.className = "visually-hidden";
+    a11y.textContent = librarySourceIconTooltip(src);
+    item.appendChild(a11y);
+    strip.appendChild(item);
+  });
+}
+
 function renderLibrarySourceList() {
   const wrap = $("sourceList");
   if (!wrap) return;
@@ -240,41 +406,92 @@ function renderLibrarySourceList() {
     row.className = "source-item";
     const inputId = "lib-src-" + src.id;
     let idLine = "";
-    if (src.id !== "local") {
+    if (src.id !== LIBRARY_LOCAL_SOURCE_ID) {
       idLine = src.id;
       if (src.pluginMissing) idLine += " · 插件未安装";
     }
     const newMark = src.isNew ? '<span class="label-new">新</span>' : "";
-    const label = src.label || src.id;
-    const count =
-      typeof src.count === "number" ? src.count + " 首" : "";
-    row.innerHTML =
-      '<input type="checkbox" id="' +
-      escapeHtml(inputId) +
-      '" data-index="' +
-      index +
-      '"' +
-      (src.enabled ? " checked" : "") +
-      (connected ? "" : " disabled") +
-      " />" +
-      '<div class="source-item-main">' +
+    const label = librarySourceDisplayLabel(src);
+    const count = typeof src.count === "number" ? src.count + " 首" : "";
+
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.id = inputId;
+    cb.checked = !!src.enabled;
+    cb.disabled = !connected;
+
+    const iconCell = document.createElement("span");
+    iconCell.setAttribute("aria-hidden", "true");
+    iconCell.appendChild(createLibrarySourceIconNode(src));
+
+    const main = document.createElement("div");
+    main.className = "source-item-main";
+    main.innerHTML =
       '<div class="source-item-name">' +
       escapeHtml(label) +
       newMark +
       "</div>" +
-      (idLine ? '<div class="source-item-id">' + escapeHtml(idLine) + "</div>" : "") +
-      "</div>" +
-      '<span class="source-item-count">' +
-      escapeHtml(count) +
-      "</span>";
-    const cb = row.querySelector("input");
+      (idLine ? '<div class="source-item-id">' + escapeHtml(idLine) + "</div>" : "");
+
+    const countEl = document.createElement("span");
+    countEl.className = "source-item-count";
+    countEl.textContent = count;
+
+    row.appendChild(cb);
+    row.appendChild(iconCell);
+    row.appendChild(main);
+    row.appendChild(countEl);
+
     cb.addEventListener("change", function () {
       librarySourceDraft[index].enabled = cb.checked;
-      markDirty("scrobble");
-      updateScrobbleFilterEmptyHint();
+      if (!isLibrarySourceDialogOpen()) {
+        markDirty("scrobble");
+        updateScrobbleFilterEmptyHint();
+      }
+      renderLibrarySourceSummary();
     });
     wrap.appendChild(row);
   });
+}
+
+function openLibrarySourceDialog() {
+  const d = $("dialogLibrarySources");
+  if (!d) return;
+  librarySourceDialogBaseline = cloneLibrarySources(librarySourceDraft);
+  renderLibrarySourceList();
+  updateLibrarySourceDialogActions();
+  d.showModal();
+}
+
+function focusLibrarySourceEditButton() {
+  const btn = $("btnEditSources");
+  if (btn && typeof btn.focus === "function") btn.focus();
+}
+
+function discardLibrarySourceDialog() {
+  if (librarySourceDialogBaseline) {
+    librarySourceDraft = cloneLibrarySources(librarySourceDialogBaseline);
+    librarySourceDialogBaseline = null;
+  }
+  const d = $("dialogLibrarySources");
+  if (d && d.open) d.close();
+  renderLibrarySourceSummary();
+  focusLibrarySourceEditButton();
+}
+
+function saveLibrarySourceDialog() {
+  const connected = connectionState((lastStatus && lastStatus.status) || {}) === "connected";
+  if (!connected) {
+    discardLibrarySourceDialog();
+    return;
+  }
+  librarySourceDialogBaseline = null;
+  const d = $("dialogLibrarySources");
+  if (d && d.open) d.close();
+  markDirty("scrobble");
+  updateScrobbleFilterEmptyHint();
+  renderLibrarySourceSummary();
+  focusLibrarySourceEditButton();
 }
 
 function renderDetectButton() {
@@ -303,13 +520,27 @@ function updateLibrarySourceVisibility() {
   const showList = librarySourceHasList && librarySourceDraft.length > 0;
   if ($("sourceEmpty")) $("sourceEmpty").classList.toggle("hidden", showList);
   if ($("sourceWithList")) $("sourceWithList").classList.toggle("hidden", !showList);
-  if (showList) renderLibrarySourceList();
-  else if ($("sourceList")) $("sourceList").innerHTML = "";
+  if (!showList && $("sourceList")) $("sourceList").innerHTML = "";
+  renderLibrarySourceSummary();
+  if (showList && isLibrarySourceDialogOpen()) {
+    renderLibrarySourceList();
+    updateLibrarySourceDialogActions();
+  }
   renderDetectButton();
+}
+
+function closeLibrarySourceDialogKeepDraft() {
+  librarySourceDialogBaseline = null;
+  const d = $("dialogLibrarySources");
+  if (d && d.open) d.close();
 }
 
 async function runLibrarySourceDetect() {
   if (librarySourceDetecting) return;
+  if (isLibrarySourceDialogOpen()) {
+    closeLibrarySourceDialogKeepDraft();
+    focusLibrarySourceEditButton();
+  }
   librarySourceDetecting = true;
   renderDetectButton();
   const snapshot = cloneLibrarySources(librarySourceDraft);
@@ -321,6 +552,11 @@ async function runLibrarySourceDetect() {
     if (!res.ok) throw new Error(res.error || "检测失败");
     librarySourceDraft = cloneLibrarySources(res.librarySources || []);
     librarySourceHasList = librarySourceDraft.length > 0;
+    await loadLibrarySourceIcons();
+    if (isLibrarySourceDialogOpen()) {
+      librarySourceDialogBaseline = cloneLibrarySources(librarySourceDraft);
+      renderLibrarySourceList();
+    }
     if (res.isFirst) {
       setDetectMessage("找到 " + res.total + " 个来源。");
     } else if (res.newCount > 0) {
@@ -838,6 +1074,8 @@ async function loadLovedSync() {
 
 async function loadScrobbles() {
   const res = await apiGet("/api/scrobbles");
+  recentView.recordRetry = res.recordRetry || {};
+  recentView.retryMeta = res.retry || null;
   renderScrobbles(res.records || []);
   return res;
 }
@@ -902,7 +1140,11 @@ function applyScrobbleFilterDisabled(disabled) {
   ["scrobbleSourceMiot", "scrobbleSourceSongloft", "skipNetworkVideo"].forEach(function (id) {
     if ($(id)) $(id).disabled = disabled;
   });
-  renderLibrarySourceList();
+  renderLibrarySourceSummary();
+  if (isLibrarySourceDialogOpen()) {
+    renderLibrarySourceList();
+    updateLibrarySourceDialogActions();
+  }
   renderDetectButton();
 }
 
@@ -1143,6 +1385,7 @@ async function refresh(opts) {
   if ($("username")) $("username").value = settings.username || "";
 
   if (shouldReset("scrobble") || !dirty.scrobble) {
+    await loadLibrarySourceIcons();
     applyScrobbleFields(settings);
     savedSnap.scrobble = scrobbleSnapshotFromSettings(settings);
     dirty.scrobble = false;
@@ -1311,6 +1554,21 @@ async function startWebConnectFlow() {
 if ($("btnReloadScrobbles")) {
   $("btnReloadScrobbles").onclick = () => loadScrobbles().catch((e) => setFlash(String(e), "err"));
 }
+if ($("btnRetryAllScrobbles")) {
+  $("btnRetryAllScrobbles").onclick = () => {
+    apiPost("/api/scrobbles/retry-all", {})
+      .then((res) => {
+        if (!res.ok) throw new Error(res.error || "补推失败");
+        return loadScrobbles().then(() => res);
+      })
+      .then((res) => {
+        const okN = res.succeeded != null ? res.succeeded : 0;
+        const left = res.remaining != null ? res.remaining : 0;
+        setFlash("补推成功 " + okN + " 条，队列剩余 " + left + " 条", okN > 0 || left === 0 ? "ok" : "warn");
+      })
+      .catch((e) => setFlash("全部补推失败: " + friendlyLogMessage(e.message), "err"));
+  };
+}
 if ($("btnReload2")) {
   $("btnReload2").onclick = () => refresh().catch((e) => setFlash(String(e), "err"));
 }
@@ -1389,6 +1647,50 @@ if ($("btnDetectSources")) {
     runLibrarySourceDetect().catch(function (e) {
       setFlash(String(e.message || e), "err");
     });
+  };
+}
+
+if ($("btnEditSources")) {
+  $("btnEditSources").onclick = function () {
+    openLibrarySourceDialog();
+  };
+}
+const librarySourcesDialog = $("dialogLibrarySources");
+if (librarySourcesDialog) {
+  librarySourcesDialog.addEventListener("cancel", function (e) {
+    e.preventDefault();
+    discardLibrarySourceDialog();
+  });
+  librarySourcesDialog.addEventListener("click", function (e) {
+    if (e.target === librarySourcesDialog) discardLibrarySourceDialog();
+  });
+}
+if ($("btnLibrarySourcesClose")) {
+  $("btnLibrarySourcesClose").onclick = function () {
+    discardLibrarySourceDialog();
+  };
+}
+if ($("btnLibrarySourcesSave")) {
+  $("btnLibrarySourcesSave").onclick = function () {
+    saveLibrarySourceDialog();
+  };
+}
+if ($("btnLibrarySourcesSelectAll")) {
+  $("btnLibrarySourcesSelectAll").onclick = function () {
+    librarySourceDraft.forEach(function (s, i) {
+      librarySourceDraft[i].enabled = true;
+    });
+    renderLibrarySourceList();
+    renderLibrarySourceSummary();
+  };
+}
+if ($("btnLibrarySourcesSelectNone")) {
+  $("btnLibrarySourcesSelectNone").onclick = function () {
+    librarySourceDraft.forEach(function (s, i) {
+      librarySourceDraft[i].enabled = false;
+    });
+    renderLibrarySourceList();
+    renderLibrarySourceSummary();
   };
 }
 
@@ -1647,7 +1949,6 @@ $("btnUnloveTest").onclick = async () => {
 };
 
 document.addEventListener("DOMContentLoaded", () => {
-  applyNetworkFineFilterVisibility();
   applyLovedScheduleIntervalEnabled();
   applyWritebackTargetsVisibility();
   refresh().catch((e) => setFlash(String(e), "err"));
