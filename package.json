@@ -1,6 +1,6 @@
 {
   "name": "lastfm",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "听歌自动记到 Last.fm / ListenBrainz，并在 Songloft 收藏与账号喜欢之间同步。",
   "private": true,
   "scripts": {

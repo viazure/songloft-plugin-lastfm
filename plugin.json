@@ -1,7 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/songloft-org/plugin-toolchain/main/schemas/plugin.schema.json",
   "name": "Last.fm",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "听歌自动记到 Last.fm / ListenBrainz，并在 Songloft 收藏与账号喜欢之间同步。",
   "author": "viazure",
   "homepage": "https://github.com/viazure/songloft-plugin-lastfm",
@@ -17,8 +17,8 @@
     "net"
   ],
   "updateUrl": "https://raw.githubusercontent.com/viazure/songloft-plugin-lastfm/main/plugin.json",
-  "download_url": "https://github.com/viazure/songloft-plugin-lastfm/releases/download/v0.5.0/lastfm.jsplugin.zip",
-  "entryHash": "533ff880c479382591f4375bee56d95cf848d86f428f3b02fdc36fe31fefdc50",
-  "zipHash": "bd806642854a7f0cb2559b4d9fd97d4b2a2d5eed574f4cfe1ccbbf0db328fbd4",
+  "download_url": "https://github.com/viazure/songloft-plugin-lastfm/releases/download/v0.6.0/lastfm.jsplugin.zip",
+  "entryHash": "247714a1aa09e580e01d7649b1e290e4b3a2204a72bd69132d4285d099629383",
+  "zipHash": "feba3bc7e31330e0e64a036c4f8d0c196918606526077fcc46f47e43a8e9a642",
   "icon": "icon.b79ed352.png"
 }
