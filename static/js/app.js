@@ -354,10 +354,13 @@ function isLibrarySourceDialogOpen() {
 
 function updateLibrarySourceDialogActions() {
   const connected = connectionState((lastStatus && lastStatus.status) || {}) === "connected";
+  const busy = librarySourceDetecting;
   ["btnLibrarySourcesSelectAll", "btnLibrarySourcesSelectNone", "btnLibrarySourcesSave"].forEach(function (id) {
     const b = $(id);
-    if (b) b.disabled = !connected;
+    if (b) b.disabled = !connected || busy;
   });
+  const closeBtn = $("btnLibrarySourcesClose");
+  if (closeBtn) closeBtn.disabled = busy;
 }
 
 function renderLibrarySourceSummary() {
@@ -468,7 +471,9 @@ function openLibrarySourceDialog() {
   const d = $("dialogLibrarySources");
   if (!d) return;
   librarySourceDialogBaseline = cloneLibrarySources(librarySourceDraft);
+  setDialogDetectMessage("");
   renderLibrarySourceList();
+  renderRedetectButton();
   updateLibrarySourceDialogActions();
   d.showModal();
 }
@@ -479,6 +484,7 @@ function focusLibrarySourceEditButton() {
 }
 
 function discardLibrarySourceDialog() {
+  if (librarySourceDetecting) return;
   if (librarySourceDialogBaseline) {
     librarySourceDraft = cloneLibrarySources(librarySourceDialogBaseline);
     librarySourceDialogBaseline = null;
@@ -507,21 +513,35 @@ function saveLibrarySourceDialog() {
 function renderDetectButton() {
   const btn = $("btnDetectSources");
   if (!btn) return;
+  const showExternal =
+    !librarySourceHasList || librarySourceDraft.length === 0;
+  btn.classList.toggle("hidden", !showExternal);
   let label;
-  if (librarySourceDetecting) {
+  if (librarySourceDetecting && showExternal) {
     label = "正在检测…";
     btn.disabled = true;
-  } else if (!librarySourceHasList || librarySourceDraft.length === 0) {
+  } else if (!showExternal) {
     label = "检测曲库来源";
     btn.disabled = false;
   } else {
-    label = "再次检测";
+    label = "检测曲库来源";
     btn.disabled = false;
   }
   btn.setAttribute("aria-label", label);
   btn.setAttribute("title", label);
-  const hidden = btn.querySelector(".visually-hidden");
-  if (hidden) hidden.textContent = label;
+  const hiddenLabel = btn.querySelector(".visually-hidden");
+  if (hiddenLabel) hiddenLabel.textContent = label;
+}
+
+function renderRedetectButton() {
+  const btn = $("btnRedetectSources");
+  if (!btn) return;
+  const label = librarySourceDetecting ? "正在检测…" : "再次检测";
+  btn.disabled = librarySourceDetecting;
+  btn.setAttribute("aria-label", label);
+  btn.setAttribute("title", label);
+  const hiddenLabel = btn.querySelector(".visually-hidden");
+  if (hiddenLabel) hiddenLabel.textContent = label;
 }
 
 function setDetectMessage(msg) {
@@ -529,6 +549,55 @@ function setDetectMessage(msg) {
   if (!el) return;
   el.textContent = msg || "";
   el.classList.toggle("hidden", !msg);
+}
+
+function setDialogDetectMessage(msg) {
+  const el = $("dialogDetectResult");
+  if (!el) return;
+  el.textContent = msg || "";
+}
+
+function syncLibrarySourceBaselineAfterDialogDetect() {
+  if (!librarySourceDialogBaseline) return;
+  const baselineById = new Map();
+  librarySourceDialogBaseline.forEach(function (s) {
+    baselineById.set(s.id, s);
+  });
+  librarySourceDialogBaseline = librarySourceDraft.map(function (draftRow) {
+    const baseRow = baselineById.get(draftRow.id);
+    if (baseRow) {
+      return {
+        id: draftRow.id,
+        enabled: !!baseRow.enabled,
+        label: draftRow.label,
+        count: draftRow.count,
+        pluginMissing: !!draftRow.pluginMissing,
+        isNew: !!draftRow.isNew,
+      };
+    }
+    return {
+      id: draftRow.id,
+      enabled: !!draftRow.enabled,
+      label: draftRow.label,
+      count: draftRow.count,
+      pluginMissing: !!draftRow.pluginMissing,
+      isNew: !!draftRow.isNew,
+    };
+  });
+}
+
+function detectResultMessageFromResponse(res) {
+  if (res.isFirst) {
+    return "找到 " + res.total + " 个来源。";
+  }
+  if (res.newCount > 0) {
+    return (
+      "新增 " +
+      res.newCount +
+      " 个来源，默认不记录。勾选改动要保存后才生效。"
+    );
+  }
+  return "没有新来源。已有勾选没有改。";
 }
 
 function updateLibrarySourceVisibility() {
@@ -544,20 +613,13 @@ function updateLibrarySourceVisibility() {
   renderDetectButton();
 }
 
-function closeLibrarySourceDialogKeepDraft() {
-  librarySourceDialogBaseline = null;
-  const d = $("dialogLibrarySources");
-  if (d && d.open) d.close();
-}
-
 async function runLibrarySourceDetect() {
   if (librarySourceDetecting) return;
-  if (isLibrarySourceDialogOpen()) {
-    closeLibrarySourceDialogKeepDraft();
-    focusLibrarySourceEditButton();
-  }
+  const inDialog = isLibrarySourceDialogOpen();
   librarySourceDetecting = true;
   renderDetectButton();
+  renderRedetectButton();
+  updateLibrarySourceDialogActions();
   const snapshot = cloneLibrarySources(librarySourceDraft);
   const prevSig = librarySourcesSignature(snapshot);
   try {
@@ -568,32 +630,30 @@ async function runLibrarySourceDetect() {
     librarySourceDraft = cloneLibrarySources(res.librarySources || []);
     librarySourceHasList = librarySourceDraft.length > 0;
     await loadLibrarySourceIcons();
-    if (isLibrarySourceDialogOpen()) {
-      librarySourceDialogBaseline = cloneLibrarySources(librarySourceDraft);
+    const msg = detectResultMessageFromResponse(res);
+    if (inDialog) {
+      setDialogDetectMessage(msg);
+      setDetectMessage("");
+      syncLibrarySourceBaselineAfterDialogDetect();
       renderLibrarySourceList();
-    }
-    if (res.isFirst) {
-      setDetectMessage("找到 " + res.total + " 个来源。");
-    } else if (res.newCount > 0) {
-      setDetectMessage(
-        "新增 " +
-          res.newCount +
-          " 个来源，默认不记录。勾选改动要保存后才生效。"
-      );
     } else {
-      setDetectMessage("没有新来源。已有勾选没有改。");
+      setDetectMessage(msg);
     }
     const nextSig = librarySourcesSignature(librarySourceDraft);
     if (prevSig !== nextSig) {
       markDirty("scrobble");
     }
   } catch (_) {
-    setDetectMessage("检测失败，名单没有改。");
+    const failMsg = "检测失败，名单没有改。";
+    if (inDialog) setDialogDetectMessage(failMsg);
+    else setDetectMessage(failMsg);
   } finally {
     librarySourceDetecting = false;
     updateLibrarySourceVisibility();
     updateScrobbleFilterEmptyHint();
     renderDetectButton();
+    renderRedetectButton();
+    updateLibrarySourceDialogActions();
   }
 }
 
@@ -1680,6 +1740,14 @@ if ($("btnDetectSources")) {
   };
 }
 
+if ($("btnRedetectSources")) {
+  $("btnRedetectSources").onclick = function () {
+    runLibrarySourceDetect().catch(function (e) {
+      setFlash(String(e.message || e), "err");
+    });
+  };
+}
+
 if ($("btnEditSources")) {
   $("btnEditSources").onclick = function () {
     openLibrarySourceDialog();
@@ -1689,9 +1757,11 @@ const librarySourcesDialog = $("dialogLibrarySources");
 if (librarySourcesDialog) {
   librarySourcesDialog.addEventListener("cancel", function (e) {
     e.preventDefault();
+    if (librarySourceDetecting) return;
     discardLibrarySourceDialog();
   });
   librarySourcesDialog.addEventListener("click", function (e) {
+    if (librarySourceDetecting) return;
     if (e.target === librarySourcesDialog) discardLibrarySourceDialog();
   });
 }

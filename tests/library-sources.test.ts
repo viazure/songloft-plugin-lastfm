@@ -338,6 +338,43 @@ describe("library sources settings page chrome", () => {
     expect(fn).not.toMatch(/btn\.textContent\s*=/);
   });
 
+  it("dialog has #btnRedetectSources with refresh SVG and #dialogDetectResult", () => {
+    const html = readFileSync(htmlPath, "utf8");
+    const dialog =
+      html.match(/<dialog[^>]*id="dialogLibrarySources"[\s\S]*?<\/dialog>/)?.[0] ?? "";
+    const redetect =
+      dialog.match(/<button[^>]*id="btnRedetectSources"[^>]*>[\s\S]*?<\/button>/)?.[0] ?? "";
+    expect(redetect).toMatch(/<svg[\s\S]*<\/svg>/);
+    expect(redetect).toMatch(/aria-label="再次检测"/);
+    expect(redetect).toMatch(/title="再次检测"/);
+    expect(dialog).toMatch(/id="dialogDetectResult"/);
+    expect(dialog).toMatch(/class="detect-result/);
+    expect(dialog).toMatch(/role="status"/);
+  });
+
+  it("renderRedetectButton syncs aria-label/title without btn.textContent", () => {
+    const js = readFileSync(appPath, "utf8");
+    const fn = js.match(/function renderRedetectButton\(\)[\s\S]*?\n\}/)?.[0] ?? "";
+    expect(fn).toMatch(/setAttribute\("aria-label"/);
+    expect(fn).toMatch(/setAttribute\("title"/);
+    expect(fn).not.toMatch(/btn\.textContent\s*=/);
+  });
+
+  it("hides outside #btnDetectSources when library source list exists", () => {
+    const js = readFileSync(appPath, "utf8");
+    const fn = js.match(/function renderDetectButton\(\)[\s\S]*?\n\}/)?.[0] ?? "";
+    expect(fn).toMatch(/librarySourceHasList/);
+    expect(fn).toMatch(/classList\.toggle\("hidden"/);
+  });
+
+  it("runLibrarySourceDetect does not close the library source dialog", () => {
+    const js = readFileSync(appPath, "utf8");
+    const fn = js.match(/async function runLibrarySourceDetect\(\)[\s\S]*?\n\}/)?.[0] ?? "";
+    expect(fn).not.toMatch(/closeLibrarySourceDialogKeepDraft/);
+    expect(fn).not.toMatch(/discardLibrarySourceDialog/);
+    expect(fn).toMatch(/inDialog/);
+  });
+
   it("drops the 记录过滤 heading and the both-checked hint", () => {
     const html = readFileSync(htmlPath, "utf8");
     expect(html).not.toContain('<div class="filter-head">记录过滤</div>');

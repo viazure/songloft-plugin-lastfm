@@ -357,7 +357,8 @@
       line-height: 1.3;
     }
     button.library-src-icon-btn#btnDetectSources,
-    button.library-src-icon-btn#btnEditSources {
+    button.library-src-icon-btn#btnEditSources,
+    button.library-src-icon-btn#btnRedetectSources {
       flex: none;
       display: inline-flex;
       align-items: center;
@@ -377,19 +378,22 @@
       cursor: pointer;
     }
     button.library-src-icon-btn#btnDetectSources:hover:not(:disabled),
-    button.library-src-icon-btn#btnEditSources:hover:not(:disabled) {
+    button.library-src-icon-btn#btnEditSources:hover:not(:disabled),
+    button.library-src-icon-btn#btnRedetectSources:hover:not(:disabled) {
       background: var(--hover);
       color: var(--text);
       border: 0;
       box-shadow: none;
     }
     button.library-src-icon-btn#btnDetectSources:disabled,
-    button.library-src-icon-btn#btnEditSources:disabled {
+    button.library-src-icon-btn#btnEditSources:disabled,
+    button.library-src-icon-btn#btnRedetectSources:disabled {
       opacity: .45;
       cursor: not-allowed;
     }
     button.library-src-icon-btn#btnDetectSources svg,
-    button.library-src-icon-btn#btnEditSources svg {
+    button.library-src-icon-btn#btnEditSources svg,
+    button.library-src-icon-btn#btnRedetectSources svg {
       display: block;
       width: 18px;
       height: 18px;
@@ -1202,8 +1206,10 @@
   <dialog id="dialogLibrarySources" aria-labelledby="dialogLibrarySourcesTitle">
     <div class="lib-src-dialog-head">
       <h3 id="dialogLibrarySourcesTitle">记录哪些曲库来源</h3>
+      <button type="button" class="library-src-icon-btn" id="btnRedetectSources" aria-label="再次检测" title="再次检测"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg><span class="visually-hidden">再次检测</span></button>
     </div>
     <div class="lib-src-dialog-body">
+      <p class="detect-result muted" id="dialogDetectResult" role="status"></p>
       <div class="source-list-hints muted" id="sourceListHints">
         <p>勾上的来源会记录，没勾的不记录。</p>
         <p>数量是曲库里的首数。</p>
