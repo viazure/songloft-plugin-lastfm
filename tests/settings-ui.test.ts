@@ -171,7 +171,7 @@ describe("loved mode hint", () => {
   };
 
   it("shows the bidirectional rule only when saved write-back is on and the saved target is 收藏", () => {
-    expect(lovedModeHint(mergeBase)).toBe("双向同步：补两边起点之后的改动。");
+    expect(lovedModeHint(mergeBase)).toBe("双向同步：同步开启写回之后两边的改动。");
     expect(
       lovedModeHint({
         ...mergeBase,
@@ -219,7 +219,7 @@ describe("loved mode hint", () => {
         savedSourceMode: "fallback",
         savedPreferredAccount: "listenbrainz",
       })
-    ).toBe("双向同步：补两边起点之后的改动。");
+    ).toBe("双向同步：同步开启写回之后两边的改动。");
   });
 
   it("defaults missing source fields to Last.fm merge rules", () => {
@@ -230,7 +230,7 @@ describe("loved mode hint", () => {
         formTarget: "favorites",
         hostSupported: true,
       })
-    ).toBe("双向同步：补两边起点之后的改动。");
+    ).toBe("双向同步：同步开启写回之后两边的改动。");
   });
 });
 
@@ -248,7 +248,7 @@ describe("writeback status", () => {
       enabled: true,
       baselineAt: new Date(2026, 10, 13, 7, 44).getTime(),
     });
-    expect(on.line).toBe("已开启 · 同步起点：2026-11-13 07:44");
+    expect(on.line).toBe("已开启，从 2026-11-13 07:44 开始记录。");
     expect(on.line).not.toMatch(/默认关闭/);
   });
 
@@ -259,8 +259,7 @@ describe("writeback status", () => {
       baselineAt: new Date(2026, 10, 13, 7, 44).getTime(),
       deferBusy: true,
     });
-    expect(view.line).toContain("立即同步喜欢");
-    expect(view.line).not.toMatch(/「立即同步」/);
+    expect(view.line).toBe("这次没写上，稍后会自动重试。");
   });
 
   it("marks Pro/error 33 as stopped with close-this-item copy", () => {
@@ -271,7 +270,7 @@ describe("writeback status", () => {
       deferStopped: true,
     });
     expect(view.line).toContain("写回已停止");
-    expect(view.line).toContain("可关闭这一项");
+    expect(view.line).toContain("可以关闭写回");
     expect(view.line).not.toMatch(/稍后重试/);
     expect(view.proRequired).toBe(true);
   });
@@ -494,7 +493,7 @@ describe("settings page log refresh after scrobble retry", () => {
   it("refreshes scrobbles and log after single retry and retry-all", () => {
     const app = readFileSync(appPath, "utf8");
     const singleRetry = app.match(
-      /apiPost\("\/api\/scrobbles\/retry"[\s\S]*?setFlash\("补推失败: "/
+      /apiPost\("\/api\/scrobbles\/retry"[\s\S]*?setFlash\("补推失败："/
     )?.[0];
     expect(singleRetry).toBeDefined();
     expect(singleRetry!).toMatch(/loadScrobbles\(\)/);

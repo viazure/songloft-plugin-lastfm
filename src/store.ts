@@ -394,7 +394,7 @@ export function friendlyLastFmError(err: unknown): string {
     return "应用凭证无效，请检查 API Key / Secret";
   }
   if (/error\s*33\b|Subscribers Only|requires?\s+(a\s+)?Last\.?fm\s+Pro|Last\.?fm\s+Pro\s+only/i.test(s)) {
-    return "Last.fm 暂时无法完成这项操作";
+    return "Last.fm 现在不能完成这项操作";
   }
   if (/rate limit|error\s*29\b/i.test(s)) {
     return "Last.fm 限流，请稍后再试";

@@ -731,12 +731,12 @@ export async function buildLegacyRetryPlan(
 function summarizeEntryFailure(entry: ScrobbleRetryEntry, settings: PluginSettings): string {
   for (const a of entry.pending) {
     if (targetsInclude(a, settings) && accountReady(a, settings)) {
-      return "补推仍未成功，请稍后再试";
+      return "仍未成功";
     }
   }
   const stopped = Object.values(entry.stopped).find(Boolean);
   if (stopped) return stopped;
-  return "补推仍未成功";
+  return "仍未成功";
 }
 
 export async function retryScrobbleRecord(
@@ -788,7 +788,7 @@ export async function retryScrobbleRecord(
   const after = await loadQueue();
   const still = after.find((e) => e.id === entry!.id);
   if (!still) {
-    return { ok: true, success: false, reason: "补推仍未成功" };
+    return { ok: true, success: false, reason: "仍未成功" };
   }
   if (entryDone(still, nowSec)) {
     return finishedEntryRetryResult(still, settings, nowSec);

@@ -243,7 +243,7 @@ export class WritebackService {
     // 完整起点落地前不入队，避免 love 成功后拼出残缺 snapshot 触发历史追平。
     const baseline = await this.deps.store.load();
     if (!baseline) {
-      this.deps.log?.("info", `[lastfm] 尚无写回起点，跳过收藏事件：songId=${event.songId}`);
+      this.deps.log?.("info", `[lastfm] 还没记下当前喜欢，跳过收藏事件：songId=${event.songId}`);
       return;
     }
 
@@ -371,11 +371,11 @@ export class WritebackService {
     const favorites = await findBuiltInFavorites(this.deps.playlists);
     // 找不到内置「收藏」时不得落盘空 favoriteIds：否则收藏重建后会被当成「本地新增」批量 love。
     if (!favorites) {
-      throw new Error("未找到内置「收藏」歌单，请稍后重试记下起点");
+      throw new Error("未找到内置「收藏」歌单，请稍后再试");
     }
     const listed = await listAllPlaylistSongsDetailed(this.deps.playlists, favorites.id);
     if (!listed.complete) {
-      throw new Error("收藏列表不完整，请稍后重试记下起点");
+      throw new Error("收藏列表不完整，请稍后再试");
     }
     const favoriteIds = listed.songs.map((s) => s.id).filter((id) => Number.isFinite(id));
     const built = buildWritebackSnapshot({
@@ -439,7 +439,7 @@ export class WritebackService {
             loved: loved.tracks.length,
             truncated: loved.truncated,
             playlistId: favorites.id,
-            reason: "收藏列表不完整，请稍后重试记下起点",
+            reason: "收藏列表不完整，请稍后再试",
           };
         }
         const built = buildWritebackSnapshot({
@@ -452,7 +452,7 @@ export class WritebackService {
         await this.deps.store.save(built.snapshot);
         this.deps.log?.(
           "info",
-          `[lastfm] 写回起点已建立：loved=${built.snapshot.lovedKeys.length} 收藏=${built.snapshot.favoriteIds.length}`
+          `[lastfm] 已记下当前喜欢：loved=${built.snapshot.lovedKeys.length} 收藏=${built.snapshot.favoriteIds.length}`
         );
         const match = matchLovedTracks(loved.tracks, library);
         return {
@@ -774,7 +774,7 @@ export class WritebackService {
           written.addsSkipped
             ? "收藏列表读取不完整，已跳过部分写入"
             : "",
-          plan.baselineIncomplete ? "起点不完整（记录时 Last.fm 喜欢已截断），可能分批补齐历史" : "",
+          plan.baselineIncomplete ? "喜欢列表当时没读全，之后会分批补上。" : "",
         ]
           .filter(Boolean)
           .join(" · ") || undefined,
@@ -796,7 +796,7 @@ export class WritebackService {
   }): Promise<{ snapshotUpdated: boolean; reason?: string }> {
     return {
       snapshotUpdated: false,
-      reason: "诊断红心不改起点；下次对账才会把这次 Last.fm 变化视为对端变更",
+      reason: "诊断操作不会改收藏；下次同步喜欢时才会把这次 Last.fm 上的改动写进收藏",
     };
   }
 

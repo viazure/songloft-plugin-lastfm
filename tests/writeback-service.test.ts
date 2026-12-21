@@ -709,7 +709,7 @@ describe("WritebackService reconcile without catch-up", () => {
     });
     expect(result.ok).toBe(true);
     expect(result.baselineIncomplete).toBe(true);
-    expect(result.reason).toContain("起点不完整");
+    expect(result.reason).toContain("喜欢列表当时没读全");
   });
 
   it("does not delete unread favorites when outer listing is incomplete but inner is complete (P1-A)", async () => {

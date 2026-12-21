@@ -759,7 +759,7 @@
       </span>
       <div class="status-copy">
         <div id="lbStatusMain" class="status-main">ListenBrainz · 未连接</div>
-        <div id="lbStatusSub" class="status-sub">可选，粘贴用户令牌连接</div>
+        <div id="lbStatusSub" class="status-sub">可选</div>
       </div>
     </div>
     <div class="status-actions">
@@ -775,11 +775,9 @@
       </span>
       <div class="card-head-text">
         <h2>连接 Last.fm</h2>
-        <p class="muted purpose">打开授权页点允许即可；也可改用用户名密码。</p>
       </div>
     </div>
     <div id="inlineCreds" class="hidden" style="margin:12px 0">
-      <p class="muted">请先填写应用凭证，再连接 Last.fm。</p>
       <label>API Key</label>
       <input id="apiKeyInline" type="password" autocomplete="off" placeholder="API Key" />
       <label>Shared Secret</label>
@@ -820,7 +818,6 @@
       </span>
       <div class="card-head-text">
         <h2>连接 ListenBrainz</h2>
-        <p class="muted purpose">粘贴用户令牌即可。</p>
       </div>
     </div>
     <label for="lbToken">用户令牌</label>
@@ -838,7 +835,6 @@
       </span>
       <div class="card-head-text">
         <h2>播放记录</h2>
-        <p class="muted purpose">听够进度后，记到已勾选的账号。</p>
       </div>
     </div>
     <div class="switch-row">
@@ -846,8 +842,6 @@
       <label for="enabled">启用播放记录 <span id="enabledHint" class="muted"></span></label>
     </div>
     <div class="filter-block" id="section-scrobble-filter" aria-busy="true">
-      <p class="muted filter-login-hint hidden" id="filterLoginHint">先连接账号</p>
-
       <div class="grid2 filter-grid">
         <div class="filter-column">
           <div class="filter-column-head">
@@ -899,14 +893,14 @@
       </div>
 
       <div id="scrobbleFilterEmptyHint" class="hint warn hidden" role="status">
-        这样不会记录任何歌曲。仍可保存，只是不会向已勾选账号提交播放记录。
+        这样不会记录任何歌曲。
       </div>
     </div>
 
     <details class="advanced" id="scrobbleAdvanced">
       <summary>高级设置</summary>
       <div class="body">
-        <p class="muted">达到「百分比」或「最长秒数」中较早一项后即可记录；音箱常无中途进度，一般播完才记。</p>
+        <p class="muted">播放达到设定百分比，或达到最长秒数，就记录。音箱一般播完才记录。</p>
         <div class="grid2">
           <div>
             <label for="minDurationSec">记录歌曲最短时长（秒）</label>
@@ -953,8 +947,7 @@
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>
       </span>
       <div class="card-head-text">
-        <h2>喜欢 → Songloft</h2>
-        <p class="muted purpose">从已连接账号把喜欢同步到 Songloft。</p>
+        <h2>喜欢同步到 Songloft</h2>
       </div>
     </div>
     <fieldset class="filter-group">
@@ -995,7 +988,7 @@
         </div>
       </div>
       <p class="muted control-hint hidden" id="lovedSourceHint">按顺序尝试：上一个不可用时换下一个。</p>
-      <p class="muted control-hint hidden" id="lovedSourceDisconnected">原先选的来源已断开，请另选。</p>
+      <p class="muted control-hint hidden" id="lovedSourceDisconnected">之前选的来源已断开，请另选。</p>
     </div>
 
     <div class="switch-row section-gap">
@@ -1026,9 +1019,9 @@
       <div id="lovedSyncResult" class="muted result-line hidden"></div>
       <div id="lovedSyncNext" class="muted current-status hidden"></div>
       <div id="lovedProBanner" class="pro-banner" role="status">
-        <div>当前来源暂时无法完成这项操作。可关闭定时，或换个来源。</div>
+        <div>这个来源现在不能同步。可以关闭定时同步，或换个来源。</div>
         <div class="row">
-          <button type="button" class="secondary" id="btnDisableLovedSchedulePro">关闭这一项</button>
+          <button type="button" class="secondary" id="btnDisableLovedSchedulePro">关闭定时同步</button>
         </div>
       </div>
     </div>
@@ -1041,7 +1034,6 @@
       </span>
       <div class="card-head-text">
         <h2>Songloft 收藏写回</h2>
-        <p class="muted purpose">收藏增减时，写回勾选的账号。</p>
       </div>
     </div>
     <div id="writebackHostHint" class="hint warn hidden" role="status">当前 Songloft 版本不支持收藏写回，请升级后开启。</div>
@@ -1049,7 +1041,7 @@
       <input id="lovedWritebackEnabled" type="checkbox" />
       <label for="lovedWritebackEnabled">开启收藏写回</label>
     </div>
-    <p class="muted control-hint hidden" id="writebackOffHint">首次开启只记起点，不补历史。</p>
+    <p class="muted control-hint hidden" id="writebackOffHint">首次开启只记当前喜欢，不补历史。</p>
     <div id="writebackTargetsWrap" class="section-gap hidden">
       <div class="filter-head">写回到</div>
       <label class="filter-row" for="writebackTargetLastfm">
@@ -1070,9 +1062,9 @@
     </div>
     <div id="writebackStatus" class="muted current-status hidden"></div>
     <div id="writebackProBanner" class="pro-banner" role="status">
-      <div>当前写回目标暂时无法完成这项操作。可关掉写回，或换个目标。</div>
+      <div>写回目标现在不能写回。可以关闭写回，或换个目标。</div>
       <div class="row">
-        <button type="button" class="secondary" id="btnDisableWritebackPro">关闭这一项</button>
+        <button type="button" class="secondary" id="btnDisableWritebackPro">关闭写回</button>
       </div>
     </div>
   </div>
@@ -1084,7 +1076,6 @@
       </span>
       <div class="card-head-text">
         <h2>播放统计同步</h2>
-        <p class="muted purpose">把听歌记录写入官方「播放统计」。</p>
       </div>
     </div>
     <div id="statsPluginHint" class="hint hidden" role="status">需先安装并启用官方「播放统计」插件。</div>
@@ -1107,7 +1098,7 @@
         </div>
       </div>
       <p class="muted control-hint hidden" id="statsSourceHint">按顺序尝试：上一个不可用时换下一个。</p>
-      <p class="muted control-hint hidden" id="statsSourceDisconnected">原先选的来源已断开，请另选。</p>
+      <p class="muted control-hint hidden" id="statsSourceDisconnected">之前选的来源已断开，请另选。</p>
     </div>
 
     <div class="switch-row section-gap">
@@ -1117,15 +1108,15 @@
     <p class="muted control-hint hidden" id="statsScheduleHint">间隔 24 小时。</p>
 
     <details class="advanced" id="statsAdvanced">
-      <summary>每次上限</summary>
+      <summary>高级</summary>
       <div class="body">
         <div class="field-row">
           <label for="statsSyncHardCap">每次上限</label>
           <input id="statsSyncHardCap" type="number" min="1" max="5000" value="500" style="width:120px" />
         </div>
-        <p class="muted control-hint" id="statsCapHint">默认每次最多补新的一批；首次可改用「尽量同步」。</p>
+        <p class="muted control-hint" id="statsCapHint">每次最多同步 500 条，只补新记录。</p>
         <div class="row">
-          <button type="button" class="secondary" id="btnSyncStatsFull" title="单次最多约 5000 条，已同步的会跳过。">尽量同步</button>
+          <button type="button" class="secondary" id="btnSyncStatsFull" title="一次最多同步 5000 条，已同步的会跳过。">尽量同步</button>
         </div>
       </div>
     </details>
@@ -1145,9 +1136,9 @@
       <div id="statsSyncResult" class="muted result-line hidden"></div>
       <div id="statsSyncNext" class="muted current-status hidden"></div>
       <div id="statsProBanner" class="pro-banner" role="status">
-        <div>当前来源暂时无法完成这项操作。可关闭定时，或换个来源。</div>
+        <div>这个来源现在不能同步。可以关闭定时同步，或换个来源。</div>
         <div class="row">
-          <button type="button" class="secondary" id="btnDisableStatsSchedulePro">关闭这一项</button>
+          <button type="button" class="secondary" id="btnDisableStatsSchedulePro">关闭定时同步</button>
           <button type="button" class="secondary hidden" id="btnStatsSwitchSource">换个来源</button>
         </div>
       </div>
@@ -1177,30 +1168,30 @@
     <summary>应用凭证（高级）</summary>
     <div class="body">
       <div class="filter-head" style="margin-top:0">Last.fm</div>
-      <p class="muted">这是 <strong>App 身份凭证</strong>（API Key / Shared Secret），不是账号登录。到 <a href="https://www.last.fm/api/account/create" target="_blank" rel="noreferrer">创建应用</a> 获取。密钥仅存本机，不写入日志。ListenBrainz 不用填这里。</p>
-      <label>API Key（留空则不改已保存的）</label>
+      <p class="muted">这是 <strong>App 身份凭证</strong>（API Key / Shared Secret），不是账号登录。到 <a href="https://www.last.fm/api/account/create" target="_blank" rel="noreferrer">创建应用</a> 获取。密钥仅存本机，不写入日志。</p>
+      <label>API Key</label>
       <input id="apiKey" type="password" autocomplete="off" placeholder="已保存则留空不改" />
-      <label>Shared Secret（留空则不改已保存的）</label>
+      <label>Shared Secret</label>
       <input id="apiSecret" type="password" autocomplete="new-password" placeholder="已保存则显示为占位" />
-      <label>Session Key（可选：已有 session 可直接粘贴；留空不改）</label>
-      <input id="sessionKey" type="password" autocomplete="off" placeholder="可选" />
+      <label>Session Key</label>
+      <input id="sessionKey" type="password" autocomplete="off" placeholder="已有 Session Key 可直接粘贴" />
       <div class="row">
         <button type="button" class="secondary" id="btnSaveAuth">保存应用凭证</button>
       </div>
-      <div id="credsNextHint" class="hint hidden">凭证已保存。下一步：点上方「连接 Last.fm」。</div>
+      <div id="credsNextHint" class="hint hidden">应用凭证已保存，下一步连接 Last.fm。</div>
     </div>
   </details>
 
   <details class="block" id="section-diag">
     <summary>诊断</summary>
     <div class="body">
-      <p class="muted">手动测试，不经过音箱；请勿短时间内反复点击，以免触发限流。播放测试写到「同时写到」勾选的账号；喜欢测试写到已连接的账号。都不会改 Songloft「收藏」。</p>
-      <p class="muted" id="diagWritebackMergeHint" style="display:none;margin-top:6px">若之后点上方「立即同步喜欢」（或等到定时同步），会按起点以来两边的改动互相补上；那时你在这里改过的对端喜欢，才可能写进「收藏」。</p>
+      <p class="muted">手动测试，不经过音箱。测试会写到已连接的账号，不会改 Songloft「收藏」。不要短时间内反复点。</p>
+      <p class="muted" id="diagWritebackMergeHint" style="display:none;margin-top:6px">之后同步喜欢时，这里改过的账号喜欢才会写进「收藏」。</p>
       <details class="block" id="section-love" style="margin:12px 0 0;border-style:dashed">
         <summary style="font-size:.95rem">喜欢测试</summary>
         <div class="body">
-          <p class="muted">把<strong>最近一次开始播放</strong>的曲子在已连接账号标喜欢或取消喜欢。不改 Songloft「收藏」；手动操作不受记录过滤限制。ListenBrainz 需能确定录音才写得上。</p>
-          <div id="loveCurrent" class="muted" style="margin-top:8px">当前曲：还没有播放记录。先听一首，或下面手动填。</div>
+          <p class="muted">对最近一次播放的曲子操作。</p>
+          <div id="loveCurrent" class="muted" style="margin-top:8px">当前曲：还没有。先听一首，或手动填写。</div>
           <div class="row">
             <button type="button" class="secondary" id="btnLove">喜欢当前曲</button>
             <button type="button" class="secondary" id="btnUnlove">取消喜欢</button>
@@ -1211,11 +1202,11 @@
               <div class="grid2">
                 <div>
                   <label for="loveArtist">艺人</label>
-                  <input id="loveArtist" type="text" placeholder="Artist" />
+                  <input id="loveArtist" type="text" placeholder="艺人" />
                 </div>
                 <div>
                   <label for="loveTitle">曲名</label>
-                  <input id="loveTitle" type="text" placeholder="Title" />
+                  <input id="loveTitle" type="text" placeholder="曲名" />
                 </div>
               </div>
               <div class="row">
@@ -1245,10 +1236,6 @@
     </div>
     <div class="lib-src-dialog-body">
       <p class="detect-result muted" id="dialogDetectResult" role="status"></p>
-      <div class="source-list-hints muted" id="sourceListHints">
-        <p>勾上的来源会记录，没勾的不记录。</p>
-        <p>数量是曲库里的首数。</p>
-      </div>
       <div class="lib-src-dialog-toolbar">
         <button type="button" class="secondary" id="btnLibrarySourcesSelectAll">全选</button>
         <button type="button" class="secondary" id="btnLibrarySourcesSelectNone">全不选</button>
@@ -1257,7 +1244,7 @@
     </div>
     <div class="lib-src-dialog-actions">
       <span class="spacer" aria-hidden="true"></span>
-      <button type="button" class="secondary" id="btnLibrarySourcesClose">关闭</button>
+      <button type="button" class="secondary" id="btnLibrarySourcesClose">取消</button>
       <button type="button" class="secondary" id="btnLibrarySourcesSave">保存</button>
     </div>
   </dialog>

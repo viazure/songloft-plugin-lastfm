@@ -30,7 +30,7 @@ export { EchoSuppressor } from "./echo";
 
 /** 写回起点未能记下时的约定文案（含 Pro/33，不套队列「已停止重试」）。 */
 export const WRITEBACK_BASELINE_FAILED =
-  "未能记下写回起点，暂时无法写回。可稍后再开、改写回目标，或先关掉这一项。";
+  "没能记下当前喜欢，暂时无法写回。可以稍后再试、改写回目标，或先关闭写回。";
 
 let service: WritebackService | null = null;
 let attached = false;
@@ -271,7 +271,7 @@ export async function initWritebackSnapshot(): Promise<{ ok: boolean; reason: st
     // Last.fm off (e.g. non-Pro): favorites-only baseline so ListenBrainz write-back can still arm.
     if (!wantLfm) {
       if (!settings.listenbrainzToken || !settings.listenbrainzUsername) {
-        const reason = "请先连接 ListenBrainz，否则无法记下起点，也不会写回";
+        const reason = "请先连接 ListenBrainz";
         await saveWritebackMeta({
           snapshotError: reason,
           lastError: "",
@@ -295,7 +295,7 @@ export async function initWritebackSnapshot(): Promise<{ ok: boolean; reason: st
 
     const client = await refreshScrobbler();
     if (!settings.username) {
-      const reason = "请先连接账号，否则无法记下起点，也不会写回";
+      const reason = "请先连接账号";
       await saveWritebackMeta({
         snapshotError: reason,
         lastError: "",
@@ -306,7 +306,7 @@ export async function initWritebackSnapshot(): Promise<{ ok: boolean; reason: st
       return { ok: false, reason };
     }
     if (!client) {
-      const reason = "请先连接账号，否则无法记下起点，也不会写回";
+      const reason = "请先连接账号";
       await saveWritebackMeta({
         snapshotError: reason,
         lastError: "",

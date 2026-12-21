@@ -162,18 +162,18 @@ export interface StatsSyncFail {
 export type StatsSyncResult = StatsSyncOk | StatsSyncFail;
 
 export function formatStatsSyncSummary(r: StatsSyncResult | null | undefined): string {
-  if (!r) return "尚未同步过";
+  if (!r) return "还没同步过";
   const when = new Date(r.ts).toLocaleString();
   const base =
     `拉取 ${r.fetched} · 命中 ${r.matched} · 写入 ${r.imported}` +
-    ` · 跳过（防重复） ${r.skippedNear}` +
+    ` · 跳过重复 ${r.skippedNear} 条` +
     (r.skippedExact ? ` · 跳过（已存在） ${r.skippedExact}` : "") +
     ` · 未匹配 ${r.unmatched}`;
   if (!r.ok) {
     return `${when} · 失败：${r.reason}（${base}）`;
   }
-  const trunc = r.truncated ? " · 已截断" : "";
-  return `${when} · ${base}${trunc} · 同曲前后 120 秒内不重复`;
+  const trunc = r.truncated ? " · 列表没读全" : "";
+  return `${when} · ${base}${trunc}`;
 }
 
 export interface RecentTracksProvider {

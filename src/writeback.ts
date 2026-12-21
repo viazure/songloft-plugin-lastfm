@@ -229,7 +229,7 @@ export class LovedWritebackQueue {
         this.log(
           "warn",
           stopped
-            ? `写回已停止：当前目标暂时无法完成这项操作（${job.artist} - ${job.title}）`
+            ? `写回已停止：写回目标现在不能写回。可以关闭写回，或换个目标。`
             : `写回失败，留在队列稍后重试：${job.artist} - ${job.title}（${gate.reason}）`
         );
         this.deps.onDeferred?.(job, this.lastDeferReason);
@@ -275,7 +275,7 @@ export class LovedWritebackQueue {
         try {
           await this.deps.onApplied?.(job);
         } catch (e) {
-          this.log("warn", `写回起点更新失败：${String(e)}`);
+          this.log("warn", `写回簿记更新失败：${String(e)}`);
         }
         return "done";
       }

@@ -102,7 +102,7 @@ describe("filterNearWindow", () => {
 
 describe("formatStatsSyncSummary", () => {
   it("renders counts and strategy", () => {
-    expect(formatStatsSyncSummary(null)).toBe("尚未同步过");
+    expect(formatStatsSyncSummary(null)).toBe("还没同步过");
     const s = formatStatsSyncSummary({
       ok: true,
       ts: Date.UTC(2026, 0, 1),
@@ -119,9 +119,9 @@ describe("formatStatsSyncSummary", () => {
     expect(s).toContain("拉取 10");
     expect(s).toContain("命中 8");
     expect(s).toContain("写入 5");
-    expect(s).toContain("跳过（防重复） 2");
+    expect(s).toContain("跳过重复 2 条");
     expect(s).toContain("未匹配 2");
-    expect(s).toContain("同曲前后 120 秒内不重复");
+    expect(s).not.toContain("同曲前后 120 秒内不重复");
   });
 });
 

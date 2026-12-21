@@ -119,6 +119,6 @@ describe("app.js btnSyncLoved wiring", () => {
     const appJs = readFileSync(resolve(__dirname, "../static/js/app.js"), "utf8");
     expect(appJs).toMatch(/lovedSyncConfirmPlan/);
     expect(appJs).toMatch(/的喜欢覆盖/);
-    expect(appJs).toMatch(/可能会被拿掉/);
+    expect(appJs).toMatch(/可能会被移除/);
   });
 });

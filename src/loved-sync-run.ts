@@ -152,7 +152,7 @@ async function syncLovedWithWriteback(
     };
   }
   const note = merge.initializedSnapshot
-    ? "已记下当前喜欢作为起点（本次不补齐历史差异）"
+    ? "已记下当前喜欢（本次不补历史）"
     : `收藏 +${merge.added}/-${merge.removed} · 红心 +${merge.lovedCount}/-${merge.unlovedCount}` +
       (merge.conflicts ? ` · 冲突 ${merge.conflicts}（听本地）` : "") +
       (merge.removalsSuppressed ? " · 列表不完整已跳过删除" : "");

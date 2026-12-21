@@ -135,7 +135,7 @@ async function executeStatsSync(
   if (statsMode === "single" && preferred === "listenbrainz") {
     const lb = getListenBrainzClient();
     if (!lb || !(await lb.isReady())) {
-      const reason = "原先选的来源已断开，请另选";
+      const reason = "之前选的来源已断开，请另选";
       const fail = toStored(
         {
           ok: false,

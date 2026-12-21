@@ -93,7 +93,7 @@ describe("matchLovedTracks", () => {
 
 describe("formatLovedSyncSummary", () => {
   it("handles null and failure", () => {
-    expect(formatLovedSyncSummary(null)).toBe("尚未同步过");
+    expect(formatLovedSyncSummary(null)).toBe("还没同步过");
     const fail = formatLovedSyncSummary({
       ok: false,
       ts: 0,

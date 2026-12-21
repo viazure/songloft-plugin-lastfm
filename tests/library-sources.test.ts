@@ -462,7 +462,7 @@ describe("local library source icon", () => {
     const localBlock =
       fn.match(/if \(id === LIBRARY_LOCAL_SOURCE_ID\) \{[\s\S]*?\} else if \(id === LIBRARY_UNTAGGED/)?.[0] ??
       "";
-    expect(localBlock).toMatch(/viewBox="0 0 24 24"/);
+    expect(localBlock).toMatch(/viewBox="3\.34 5\.89 18\.07 18\.07"/);
     expect(localBlock).toMatch(/fill="#D99A12"/);
     expect(localBlock).toMatch(/fill="#F6C343"/);
     expect(localBlock).toMatch(/fill="#3A2A12"/);

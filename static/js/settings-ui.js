@@ -26,11 +26,11 @@
 
   const PATH_LABEL = {
     play: "播放",
-    "early-threshold": "提前达标",
+    "early-threshold": "提前记录",
     finish: "播完",
-    skip: "跳过时达标",
-    switch: "切歌时达标",
-    replay: "重播前达标",
+    skip: "跳过时记录",
+    switch: "切歌时记录",
+    replay: "重播前记录",
     nowplaying: "正在播放",
     test: "手动测试",
     love: "喜欢",
@@ -197,12 +197,12 @@
     const unmatched = Number(last.unmatched) || 0;
     if (!last.ok && loved <= 0 && matched <= 0 && unmatched <= 0) return "";
     let line = "喜欢 " + loved + " 首 · 已匹配 " + matched + " 首 · 未匹配 " + unmatched + " 首";
-    if (last.truncated) line += " · 已截断";
+    if (last.truncated) line += " · 列表没读全";
     return line;
   }
 
   function formatLovedOutcome(last) {
-    if (!last) return { time: "", outcome: "尚未同步过", stats: "", ok: null };
+    if (!last) return { time: "", outcome: "还没同步过", stats: "", ok: null };
     const time = formatDateTime(last.ts);
     const stats = formatLovedStatsLine(last);
     if (last.ok) return { time: time, outcome: "成功", stats: stats, ok: true };
@@ -227,16 +227,17 @@
       (Number(last.matched) || 0) +
       " 首 · 写入 " +
       (Number(last.imported) || 0) +
-      " 条 · 跳过（防重复） " +
-      (Number(last.skippedNear) || 0);
+      " 条 · 跳过重复 " +
+      (Number(last.skippedNear) || 0) +
+      " 条";
     if (last.skippedExact) line += " · 跳过（已存在） " + (Number(last.skippedExact) || 0);
     line += " · 未匹配 " + (Number(last.unmatched) || 0) + " 首";
-    if (last.truncated) line += " · 已截断";
+    if (last.truncated) line += " · 列表没读全";
     return line;
   }
 
   function formatStatsOutcome(last) {
-    if (!last) return { time: "", outcome: "尚未同步过", stats: "", ok: null };
+    if (!last) return { time: "", outcome: "还没同步过", stats: "", ok: null };
     const time = formatDateTime(last.ts);
     const stats = formatStatsStatsLine(last);
     if (last.ok) return { time: time, outcome: "成功", stats: stats, ok: true };
@@ -289,7 +290,7 @@
       s.savedWritebackEnabled === true && s.lastfmWritebackEnabled !== false;
     const merge = writebackForMerge && savedTarget === "favorites" && supported;
     if (merge) {
-      return "双向同步：补两边起点之后的改动。";
+      return "双向同步：同步开启写回之后两边的改动。";
     }
     return "";
   }
@@ -299,6 +300,25 @@
     const s = String(raw || "");
     return /暂时无法完成这项操作|error\s*33\b|Subscribers Only|Last\.?fm\s+Pro/i.test(s);
   }
+
+  function isWritebackConnectSnapshotError(err) {
+    const text = String(err || "").trim();
+    if (!text) return true;
+    if (/^请先连接(账号|ListenBrainz)/.test(text)) return true;
+    if (/否则无法记下起点/.test(text)) return true;
+    return false;
+  }
+
+  function writebackBaselinePendingLine(snapshotError) {
+    if (isWritebackConnectSnapshotError(snapshotError)) {
+      return "已开启，但还没记下当前喜欢，请先连接账号。";
+    }
+    const err = String(snapshotError || "").trim();
+    return "已开启，但还没记下当前喜欢：" + err + "。";
+  }
+
+  const WRITEBACK_PRO_STOPPED_LINE =
+    "写回已停止：写回目标现在不能写回。可以关闭写回，或换个目标。";
 
   function formatWritebackStatus(state) {
     const s = state || {};
@@ -314,30 +334,28 @@
     }
     if (s.needsReconnect || s.paused) {
       return {
-        line: "写回已暂停：连接已失效，请重新连接账号。重连后会继续未完成的写回，操作不会丢掉。",
+        line: "写回已暂停：连接已失效，请重新连接账号。",
         canEnable: true,
         canDisable: true,
       };
     }
     if (!s.baselineAt) {
       return {
-        line:
-          "已开启，但还没记下当前喜欢：" +
-          (s.snapshotError || "请先连接账号，否则无法记下起点，也不会写回"),
+        line: writebackBaselinePendingLine(s.snapshotError),
         canEnable: true,
         canDisable: true,
       };
     }
     if (s.deferBusy) {
       return {
-        line: "这次没写上：正在同步其它任务，稍后会再试；也可点上方「立即同步喜欢」。不要因此关掉开关。",
+        line: "这次没写上，稍后会自动重试。",
         canEnable: true,
         canDisable: true,
       };
     }
     if (s.deferStopped) {
       return {
-        line: "写回已停止：当前目标暂时无法完成这项操作。可关闭这一项。",
+        line: WRITEBACK_PRO_STOPPED_LINE,
         canEnable: true,
         canDisable: true,
         proRequired: true,
@@ -349,16 +367,14 @@
     if (s.lastResultOk === false && s.lastError) {
       const pro = isProCapabilityMessage(s.lastError);
       return {
-        line: pro
-          ? "写回已停止：当前目标暂时无法完成这项操作。可关闭这一项。"
-          : "写回失败：" + s.lastError,
+        line: pro ? WRITEBACK_PRO_STOPPED_LINE : "写回失败：" + s.lastError,
         canEnable: true,
         canDisable: true,
         proRequired: pro,
       };
     }
-    let line = "已开启 · 同步起点：" + formatDateTime(s.baselineAt);
-    if (s.truncated) line += " · 起点不完整（记录时喜欢列表已截断），可能分批补齐历史";
+    let line = "已开启，从 " + formatDateTime(s.baselineAt) + " 开始记录。";
+    if (s.truncated) line += " 喜欢列表当时没读全，之后会分批补上。";
     return { line: line, canEnable: true, canDisable: true };
   }
 

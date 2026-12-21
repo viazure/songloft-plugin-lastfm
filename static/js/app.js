@@ -94,7 +94,7 @@ function renderScrobbles(records) {
   if (Array.isArray(records)) recentView.records = records.slice().reverse();
   const all = recentView.records;
   if (!all.length) {
-    box.innerHTML = '<div class="scrobble-empty">暂无记录。听几首歌或在「诊断」里测试后会出现在这里。</div>';
+    box.innerHTML = '<div class="scrobble-empty">还没有记录。</div>';
     return;
   }
 
@@ -138,7 +138,7 @@ function renderScrobbles(records) {
       const retryBtn = showRetry
           ? '<button type="button" class="secondary btn-retry" data-retry-key="' +
             escapeHtml(rowKey) +
-            '">重试</button>'
+            '">补推</button>'
           : "";
       const retryHint =
         retrySt && retrySt.hint && (showRetry || (!ok && !isSkip))
@@ -166,14 +166,17 @@ function renderScrobbles(records) {
           })
           .then((res) => {
             if (res.success) setFlash("补推成功", "ok");
-            else setFlash("仍未成功：" + friendlyLogMessage(res.reason || "请稍后再试"), "warn");
+            else {
+              const reason = res.reason ? friendlyLogMessage(res.reason) : "";
+              setFlash(reason && reason !== "仍未成功" ? "仍未成功：" + reason : "仍未成功", "warn");
+            }
           })
           .catch((e) => {
             Promise.all([
               loadScrobbles().catch(() => {}),
               loadLog().catch(() => {}),
             ]).finally(() => {
-              setFlash("补推失败: " + friendlyLogMessage(e.message), "err");
+              setFlash("补推失败：" + friendlyLogMessage(e.message), "err");
             });
           });
       };
@@ -210,7 +213,7 @@ function updateLoveCurrent(lastPlay) {
     const src = lastPlay.source ? (" · " + sourceLabel(lastPlay.source)) : "";
     el.textContent = "当前曲：" + lastPlay.artist + " — " + lastPlay.title + when + src;
   } else {
-    el.textContent = "当前曲：还没有播放记录。先听一首，或下面手动填。";
+    el.textContent = "当前曲：还没有。先听一首，或手动填写。";
   }
 }
 
@@ -324,7 +327,7 @@ function createLibrarySourceIconNode(src) {
 
   if (id === LIBRARY_LOCAL_SOURCE_ID) {
     wrap.innerHTML =
-      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><path fill="#D99A12" d="M4.25 7.85h3.85l1.55 2.05H19.6v1.45H4.25V7.85z"/><path fill="#F6C343" d="M3.75 11.35h16.5c.41 0 .75.34.75.75v8.15c0 .97-.78 1.75-1.75 1.75H4.75c-.97 0-1.75-.78-1.75-1.75v-8.15c0-.41.34-.75.75-.75z"/><path fill="#3A2A12" d="M9.82 19.91Q9.82 19.58 9.95 19.29Q10.09 19 10.32 18.8Q10.56 18.59 10.86 18.47Q11.17 18.34 11.51 18.34Q11.78 18.34 11.99 18.41V12.45H12.59V12.61Q12.59 12.75 12.64 12.86Q12.69 12.97 12.81 13.1Q12.93 13.22 13.12 13.36Q13.31 13.51 13.61 13.71Q13.89 13.91 14.08 14.1Q14.27 14.29 14.38 14.49Q14.49 14.7 14.54 14.92Q14.58 15.14 14.58 15.4Q14.58 15.74 14.49 16.04Q14.4 16.34 14.24 16.62L13.78 16.47Q13.84 16.25 13.87 16.07Q13.89 15.89 13.89 15.7Q13.89 15.49 13.86 15.31Q13.82 15.14 13.74 14.98Q13.65 14.83 13.5 14.68Q13.35 14.54 13.12 14.37Q12.94 14.24 12.81 14.16Q12.68 14.08 12.59 13.99V19.2Q12.59 19.57 12.48 19.91Q12.37 20.24 12.16 20.5Q11.95 20.75 11.66 20.9Q11.37 21.05 11.03 21.05Q10.44 21.05 10.13 20.74Q9.82 20.44 9.82 19.91Z"/></svg>';
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="3.34 5.89 18.07 18.07" aria-hidden="true"><path fill="#D99A12" d="M4.25 7.85h3.85l1.55 2.05H19.6v1.45H4.25V7.85z"/><path fill="#F6C343" d="M3.75 11.35h16.5c.41 0 .75.34.75.75v8.15c0 .97-.78 1.75-1.75 1.75H4.75c-.97 0-1.75-.78-1.75-1.75v-8.15c0-.41.34-.75.75-.75z"/><path fill="#3A2A12" d="M9.82 19.91Q9.82 19.58 9.95 19.29Q10.09 19 10.32 18.8Q10.56 18.59 10.86 18.47Q11.17 18.34 11.51 18.34Q11.78 18.34 11.99 18.41V12.45H12.59V12.61Q12.59 12.75 12.64 12.86Q12.69 12.97 12.81 13.1Q12.93 13.22 13.12 13.36Q13.31 13.51 13.61 13.71Q13.89 13.91 14.08 14.1Q14.27 14.29 14.38 14.49Q14.49 14.7 14.54 14.92Q14.58 15.14 14.58 15.4Q14.58 15.74 14.49 16.04Q14.4 16.34 14.24 16.62L13.78 16.47Q13.84 16.25 13.87 16.07Q13.89 15.89 13.89 15.7Q13.89 15.49 13.86 15.31Q13.82 15.14 13.74 14.98Q13.65 14.83 13.5 14.68Q13.35 14.54 13.12 14.37Q12.94 14.24 12.81 14.16Q12.68 14.08 12.59 13.99V19.2Q12.59 19.57 12.48 19.91Q12.37 20.24 12.16 20.5Q11.95 20.75 11.66 20.9Q11.37 21.05 11.03 21.05Q10.44 21.05 10.13 20.74Q9.82 20.44 9.82 19.91Z"/></svg>';
   } else if (id === LIBRARY_UNTAGGED_NETWORK_ID) {
     wrap.innerHTML =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>';
@@ -610,7 +613,7 @@ function detectResultMessageFromResponse(res) {
     return (
       "新增 " +
       res.newCount +
-      " 个来源，默认不记录。勾选改动要保存后才生效。"
+      " 个来源，默认不记录。改好后点「保存」，再点「保存播放记录设置」生效。"
     );
   }
   return "没有新来源。已有勾选没有改。";
@@ -939,7 +942,7 @@ function applyWritebackFields(settings) {
         deferRetry: src.writebackDeferReason === "retry" || (src.writebackQueueSize > 0 && src.writebackDeferReason !== "busy" && src.writebackDeferReason !== "stopped"),
         lastResultOk: src.writebackLastResultOk,
         lastError: src.writebackLastError,
-        truncated: !!(src.writebackSnapshotTruncated) || /起点不完整/.test(String(src.writebackStatusLine || "")),
+        truncated: !!(src.writebackSnapshotTruncated) || /起点不完整|喜欢列表当时没读全/.test(String(src.writebackStatusLine || "")),
       })
     : { line: src.writebackStatusLine || (enabled ? "已开启" : "未开启"), canEnable: supported, canDisable: true };
 
@@ -1019,7 +1022,7 @@ function updateStatsCapHint() {
   const hint = $("statsCapHint");
   if (!hint) return;
   const cap = savedSnap.stats && savedSnap.stats.hardCap ? savedSnap.stats.hardCap : 500;
-  hint.textContent = "每次最多拉取 " + cap + " 条，仅补新记录。";
+  hint.textContent = "每次最多同步 " + cap + " 条，只补新记录。";
 }
 
 let statsPluginAvailable = false;
@@ -1174,7 +1177,7 @@ async function loadLog() {
   $("logBox").textContent = (log.log || []).map((e) => {
     const t = formatDateTime(e.ts, true);
     return `[${t}] ${e.level}: ${friendlyLogMessage(e.message)}`;
-  }).reverse().join("\n") || "(empty)";
+  }).reverse().join("\n") || "暂无日志";
 }
 
 function connectionState(status) {
@@ -1323,7 +1326,7 @@ function applyListenBrainzCard(settings) {
       : "ListenBrainz · 未连接";
   }
   if (sub) {
-    sub.textContent = connected ? "" : "可选，粘贴用户令牌连接";
+    sub.textContent = connected ? "" : "可选";
   }
   if (cta) cta.hidden = connected;
   if (disc) disc.hidden = !connected;
@@ -1416,7 +1419,7 @@ function applyConnectionUI(st, settings) {
   } else {
     bar.classList.add(s.configured ? "warn" : "err");
     main.textContent = "Last.fm · 未连接";
-    sub.textContent = st.message || (s.configured ? "请连接 Last.fm" : "请先填写应用凭证（高级）");
+    sub.textContent = s.configured ? "" : st.message || "请先填写应用凭证（高级）";
     cta.textContent = s.configured ? "连接 Last.fm" : "填写应用凭证";
     if (s.configured) cta.classList.add("cta-pulse");
   }
@@ -1425,7 +1428,6 @@ function applyConnectionUI(st, settings) {
   $("enabled").disabled = !connected;
   $("enabledHint").textContent = connected ? "" : "（先连接账号）";
   applyScrobbleFilterDisabled(!connected);
-  if ($("filterLoginHint")) $("filterLoginHint").classList.toggle("hidden", connected);
   if ($("section-scrobble-filter")) $("section-scrobble-filter").removeAttribute("aria-busy");
   renderLibrarySourceSummary();
   $("minDurationSec").disabled = !connected;
@@ -1634,12 +1636,10 @@ async function startWebConnectFlow() {
     showWaiting(res.url);
     if (!win) {
       setFlash("浏览器拦截了弹窗：请点等待区里的「再次打开授权页」。", "warn");
-    } else {
-      setFlash("已打开 Last.fm。在网页点允许后，这里会自动连上。", "muted");
     }
     startPolling();
   } catch (e) {
-    setFlash("启动连接失败: " + friendlyLogMessage(e.message), "err");
+    setFlash("启动连接失败：" + friendlyLogMessage(e.message), "err");
   } finally {
     cta.disabled = false;
   }
@@ -1668,7 +1668,7 @@ if ($("btnRetryAllScrobbles")) {
           loadScrobbles().catch(() => {}),
           loadLog().catch(() => {}),
         ]).finally(() => {
-          setFlash("全部补推失败: " + friendlyLogMessage(e.message), "err");
+          setFlash("全部补推失败：" + friendlyLogMessage(e.message), "err");
         });
       });
   };
@@ -1699,13 +1699,13 @@ $("btnFinishNow").onclick = async () => {
   try {
     await tryFinishWeb();
   } catch (e) {
-    setFlash("尚未完成：请确认已在 Last.fm 网页点过允许。(" + friendlyLogMessage(e.message) + ")", "warn");
+    setFlash("还没完成，请确认已在 Last.fm 网页点过允许。（" + friendlyLogMessage(e.message) + "）", "warn");
   }
 };
 
 $("btnCancelWait").onclick = () => {
   hideWaiting();
-  setFlash("已取消等待。需要时再点「连接 Last.fm」。", "muted");
+  setFlash("已取消等待。", "muted");
 };
 
 $("btnSaveAuth").onclick = async () => {
@@ -1713,14 +1713,14 @@ $("btnSaveAuth").onclick = async () => {
     const res = await saveAuth();
     const hint = $("credsNextHint");
     hint.classList.remove("hidden");
-    let flash = "应用凭证已保存。下一步：连接 Last.fm。";
+    let flash = "应用凭证已保存，下一步连接 Last.fm。";
     if (res && res.sessionInvalidated) {
       flash = "应用凭证已更新，旧连接已作废。请重新连接 Last.fm。";
     }
     await refresh({ flash, flashCls: "warn", keepFlash: true });
     $("btnConnectCta").classList.add("cta-pulse");
   } catch (e) {
-    setFlash("保存凭证失败: " + e.message, "err");
+    setFlash("保存凭证失败：" + e.message, "err");
   }
 };
 
@@ -1748,16 +1748,16 @@ $("btnSaveAuth").onclick = async () => {
 
 if ($("btnDetectSources")) {
   $("btnDetectSources").onclick = function () {
-    runLibrarySourceDetect().catch(function (e) {
-      setFlash(String(e.message || e), "err");
+    runLibrarySourceDetect().catch(function () {
+      setFlash("检测失败，名单没有改。", "err");
     });
   };
 }
 
 if ($("btnRedetectSources")) {
   $("btnRedetectSources").onclick = function () {
-    runLibrarySourceDetect().catch(function (e) {
-      setFlash(String(e.message || e), "err");
+    runLibrarySourceDetect().catch(function () {
+      setFlash("检测失败，名单没有改。", "err");
     });
   };
 }
@@ -1813,7 +1813,7 @@ $("btnSave").onclick = async () => {
     await saveScrobble();
     await refresh({ flash: "播放记录设置已保存", flashCls: "ok", reset: ["scrobble"], saved: "scrobble" });
   } catch (e) {
-    setFlash("保存失败: " + e.message, "err");
+    setFlash("保存失败：" + e.message, "err");
   }
 };
 
@@ -1830,7 +1830,7 @@ $("btnLogin").onclick = async () => {
     hideWaiting();
     await refresh({ flash: "已连接 @" + (res.username || ""), flashCls: "ok" });
   } catch (e) {
-    setFlash("连接失败: " + friendlyLogMessage(e.message), "err");
+    setFlash("连接失败：" + friendlyLogMessage(e.message), "err");
     await refresh({ keepFlash: true }).catch(() => {});
   }
 };
@@ -1852,7 +1852,7 @@ $("btnNp").onclick = async () => {
     if (!res.ok) throw new Error(res.error || "failed");
     await refresh({ flash: flashOkTo(res, "测正在播放：已发送"), flashCls: "ok" });
   } catch (e) {
-    setFlash("测正在播放失败: " + friendlyLogMessage(e.message), "err");
+    setFlash("测正在播放失败：" + friendlyLogMessage(e.message), "err");
     await refresh({ keepFlash: true }).catch(() => {});
   }
 };
@@ -1863,7 +1863,7 @@ $("btnSc").onclick = async () => {
     if (!res.ok) throw new Error(res.error || "failed");
     await refresh({ flash: flashOkTo(res, "测记录播放：已发送"), flashCls: "ok" });
   } catch (e) {
-    setFlash("测记录播放失败: " + friendlyLogMessage(e.message), "err");
+    setFlash("测记录播放失败：" + friendlyLogMessage(e.message), "err");
     await refresh({ keepFlash: true }).catch(() => {});
   }
 };
@@ -1876,7 +1876,7 @@ $("btnLove").onclick = async () => {
       flashCls: "ok",
     });
   } catch (e) {
-    setFlash("标为喜欢失败: " + friendlyLogMessage(e.message), "err");
+    setFlash("标为喜欢失败：" + friendlyLogMessage(e.message), "err");
     await refresh({ keepFlash: true }).catch(() => {});
   }
 };
@@ -1889,7 +1889,7 @@ $("btnUnlove").onclick = async () => {
       flashCls: "ok",
     });
   } catch (e) {
-    setFlash("取消喜欢失败: " + friendlyLogMessage(e.message), "err");
+    setFlash("取消喜欢失败：" + friendlyLogMessage(e.message), "err");
     await refresh({ keepFlash: true }).catch(() => {});
   }
 };
@@ -1898,7 +1898,7 @@ async function loveProbe(kind) {
   const artist = $("loveArtist").value.trim();
   const title = $("loveTitle").value.trim();
   if (!artist || !title) {
-    setFlash("请填写艺人与曲名，或先播放一首歌后用上方按钮。", "warn");
+    setFlash("请填写艺人和曲名。", "warn");
     return;
   }
   try {
@@ -1909,7 +1909,7 @@ async function loveProbe(kind) {
       flashCls: "ok",
     });
   } catch (e) {
-    setFlash((kind === "love" ? "标为喜欢" : "取消喜欢") + "失败: " + friendlyLogMessage(e.message), "err");
+    setFlash((kind === "love" ? "标为喜欢" : "取消喜欢") + "失败：" + friendlyLogMessage(e.message), "err");
     await refresh({ keepFlash: true }).catch(() => {});
   }
 }
@@ -1934,7 +1934,7 @@ if ($("btnSaveLovedSettings")) $("btnSaveLovedSettings").onclick = async () => {
     await saveLovedSettings();
     await refresh({ flash: "同步设置已保存", flashCls: "ok", reset: ["loved"], saved: "loved" });
   } catch (e) {
-    setFlash("保存同步设置失败: " + friendlyLogMessage(e.message), "err");
+    setFlash("保存同步设置失败：" + friendlyLogMessage(e.message), "err");
     await refresh({ keepFlash: true }).catch(() => {});
   }
 };
@@ -1956,18 +1956,17 @@ if ($("btnSaveWriteback")) $("btnSaveWriteback").onclick = async () => {
       if (res.snapshotInitialized) {
         flash = res.writebackReopened
           ? "已重新记下当前喜欢。关闭期间的改动不会补写到" + writebackTargetsLabel() + "。"
-          : "已记下当前喜欢。之后在「收藏」里的改动会写回" + writebackTargetsLabel() + "。";
+          : "已记下当前喜欢。之后「收藏」的改动会写回 " + writebackTargetsLabel() + "。";
       } else if (res.snapshotError) {
-        flash =
-          "开关已打开，但还没记下当前喜欢：" +
-          res.snapshotError +
-          "。记下之前即时写回可能不完整，可点上方「立即同步喜欢」再试（这次只记起点，不会改歌）。";
+        flash = res.snapshotError
+          ? "写回已打开，但还没记下当前喜欢：" + res.snapshotError + "。"
+          : "写回已打开，但还没记下当前喜欢。";
         cls = "warn";
       }
     }
     await refresh({ flash, flashCls: cls, reset: ["writeback"], saved: "writeback" });
   } catch (e) {
-    setFlash("保存写回设置失败: " + friendlyLogMessage(e.message), "err");
+    setFlash("保存写回设置失败：" + friendlyLogMessage(e.message), "err");
     await refresh({ keepFlash: true }).catch(() => {});
   }
 };
@@ -2010,11 +2009,11 @@ $("btnSyncLoved").onclick = async () => {
     const dest = currentLovedDestLabel();
     const src = lovedPreferredLabel();
     const okConfirm = window.confirm(
-      "将用" +
+      "将用 " +
         src +
-        "的喜欢覆盖" +
+        " 的喜欢覆盖" +
         dest +
-        "。只在 Songloft 点过、来源没有的喜欢可能会被拿掉。确定继续？"
+        "。只在 Songloft 里加的喜欢可能会被移除。"
     );
     if (!okConfirm) return;
   }
@@ -2029,7 +2028,7 @@ $("btnSyncLoved").onclick = async () => {
       flashCls: "ok",
     });
   } catch (e) {
-    setFlash("喜欢同步失败: " + friendlyLogMessage(e.message), "err");
+    setFlash("喜欢同步失败：" + friendlyLogMessage(e.message), "err");
     await refresh({ keepFlash: true }).catch(() => {});
   }
 };
@@ -2043,7 +2042,7 @@ $("btnLoveTest").onclick = async () => {
       flashCls: "ok",
     });
   } catch (e) {
-    setFlash("喜欢测试失败: " + friendlyLogMessage(e.message), "err");
+    setFlash("喜欢测试失败：" + friendlyLogMessage(e.message), "err");
     await refresh({ keepFlash: true }).catch(() => {});
   }
 };
@@ -2057,7 +2056,7 @@ $("btnUnloveTest").onclick = async () => {
       flashCls: "ok",
     });
   } catch (e) {
-    setFlash("取消喜欢测试失败: " + friendlyLogMessage(e.message), "err");
+    setFlash("取消喜欢测试失败：" + friendlyLogMessage(e.message), "err");
     await refresh({ keepFlash: true }).catch(() => {});
   }
 };
@@ -2091,7 +2090,7 @@ $("btnSaveStatsSettings") && ($("btnSaveStatsSettings").onclick = async () => {
     });
     await refresh({ flash: "统计设置已保存", flashCls: "ok", reset: ["stats"], saved: "stats" });
   } catch (e) {
-    setFlash("保存统计设置失败: " + friendlyLogMessage(e.message), "err");
+    setFlash("保存统计设置失败：" + friendlyLogMessage(e.message), "err");
   }
 });
 
@@ -2118,7 +2117,7 @@ $("btnSyncStats") && ($("btnSyncStats").onclick = async () => {
       flashCls: "ok",
     });
   } catch (e) {
-    setFlash("播放统计同步失败: " + friendlyLogMessage(e.message), "err");
+    setFlash("播放统计同步失败：" + friendlyLogMessage(e.message), "err");
     try { await loadStatsSync(); } catch (_) {}
   } finally {
     applyStatsControls();
@@ -2172,18 +2171,18 @@ $("btnSyncStatsFull") && ($("btnSyncStatsFull").onclick = async () => {
       } else if (outcome === "fail") {
         await refresh({ flash: "尽量同步失败：" + finalSummary, flashCls: "err" });
       } else if (outcome === "skipped") {
-        await refresh({ flash: "尽量同步未执行（忙或已跳过）：" + finalSummary, flashCls: "err" });
+        await refresh({ flash: "上一次同步还没结束，稍后再试。", flashCls: "err" });
       } else {
-        await refresh({ flash: "尽量同步仍在进行或超时，请稍后查看最近记录：" + finalSummary, flashCls: "muted" });
+        await refresh({ flash: "同步还在进行，稍后在「最近记录」里查看结果。", flashCls: "muted" });
       }
     } else {
       await refresh({
-        flash: "尽量同步未开始（忙）：" + (res.summary || res.reason || ""),
+        flash: "上一次同步还没结束，稍后再试。",
         flashCls: "err",
       });
     }
   } catch (e) {
-    setFlash("尽量同步失败: " + friendlyLogMessage(e.message), "err");
+    setFlash("尽量同步失败：" + friendlyLogMessage(e.message), "err");
     try { await loadStatsSync(); } catch (_) {}
   } finally {
     applyStatsControls();
@@ -2205,9 +2204,9 @@ if ($("btnSaveAuthInline")) {
       await apiPost("/api/settings", body);
       if ($("apiKeyInline")) $("apiKeyInline").value = "";
       if ($("apiSecretInline")) $("apiSecretInline").value = "";
-      await refresh({ flash: "应用凭证已保存。下一步：连接 Last.fm。", flashCls: "warn" });
+      await refresh({ flash: "应用凭证已保存，下一步连接 Last.fm。", flashCls: "warn" });
     } catch (e) {
-      setFlash("保存凭证失败: " + friendlyLogMessage(e.message), "err");
+      setFlash("保存凭证失败：" + friendlyLogMessage(e.message), "err");
     }
   };
 }
@@ -2233,7 +2232,7 @@ if ($("btnLbConnect")) {
       if ($("lbToken")) $("lbToken").value = "";
       await refresh({ flash: "已连接 ListenBrainz @" + (res.username || ""), flashCls: "ok" });
     } catch (e) {
-      setFlash("ListenBrainz 连接失败: " + friendlyLogMessage(e.message), "err");
+      setFlash("ListenBrainz 连接失败：" + friendlyLogMessage(e.message), "err");
     }
   };
 }
@@ -2245,7 +2244,7 @@ if ($("btnLbDisconnect")) {
       await apiPost("/api/listenbrainz/disconnect", {});
       await refresh({ flash: "已断开 ListenBrainz", flashCls: "muted" });
     } catch (e) {
-      setFlash("断开失败: " + friendlyLogMessage(e.message), "err");
+      setFlash("断开失败：" + friendlyLogMessage(e.message), "err");
     }
   };
 }

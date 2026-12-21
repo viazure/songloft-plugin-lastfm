@@ -60,7 +60,7 @@ export interface LovedPlaylistSyncFail {
 export type LovedPlaylistSyncResult = LovedPlaylistSyncOk | LovedPlaylistSyncFail;
 
 export function formatLovedSyncSummary(r: LovedPlaylistSyncResult | null | undefined): string {
-  if (!r) return "尚未同步过";
+  if (!r) return "还没同步过";
   const when = new Date(r.ts).toLocaleString();
   if (!r.ok) {
     const partial =
@@ -69,7 +69,7 @@ export function formatLovedSyncSummary(r: LovedPlaylistSyncResult | null | undef
         : "";
     return `${when} · 失败：${r.reason}${partial}`;
   }
-  const trunc = r.truncated ? " · 已截断" : "";
+  const trunc = r.truncated ? " · 列表没读全" : "";
   return `${when} · loved ${r.loved} · 对上 ${r.matched} · 没对上 ${r.unmatched}${trunc}`;
 }
 
@@ -465,7 +465,7 @@ export async function syncLovedToPlaylist(deps: SyncDeps): Promise<LovedPlaylist
       ? loved.tracks.length <= 0
         ? "Loved 为空，已跳过覆盖删除，仅保留目的地现有歌曲"
         : loved.truncated
-          ? "Loved 列表已截断，已跳过覆盖删除，仅补上已拉到的匹配曲"
+          ? "喜欢列表没读全，已跳过覆盖删除，仅补上已拉到的匹配曲"
           : "Loved 列表不完整，已跳过覆盖删除"
       : "";
     const target = deps.target === "playlist" ? "playlist" : "favorites";

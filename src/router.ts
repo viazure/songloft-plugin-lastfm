@@ -109,6 +109,25 @@ function statusMessage(settings: Awaited<ReturnType<typeof loadSettings>>): stri
   return "已连接，可同步播放";
 }
 
+function isWritebackConnectSnapshotError(err?: string): boolean {
+  const text = String(err || "").trim();
+  if (!text) return true;
+  if (/^请先连接(账号|ListenBrainz)/.test(text)) return true;
+  if (/否则无法记下起点/.test(text)) return true;
+  return false;
+}
+
+function writebackBaselinePendingLine(snapshotError?: string): string {
+  if (isWritebackConnectSnapshotError(snapshotError)) {
+    return "已开启，但还没记下当前喜欢，请先连接账号。";
+  }
+  const err = String(snapshotError || "").trim();
+  return `已开启，但还没记下当前喜欢：${err}。`;
+}
+
+const WRITEBACK_PRO_STOPPED_LINE =
+  "写回已停止：写回目标现在不能写回。可以关闭写回，或换个目标。";
+
 async function buildWritebackStatusPayload(settings: Awaited<ReturnType<typeof loadSettings>>) {
   const supported = hostPlaylistSongsChangeSupported();
   const snapshot = await loadWritebackSnapshot();
@@ -121,28 +140,23 @@ async function buildWritebackStatusPayload(settings: Awaited<ReturnType<typeof l
   } else if (!enabled) {
     statusLine = "未开启";
   } else if (settings.needsReconnect || (!settings.sessionKey && meta.paused)) {
-    statusLine =
-      "写回已暂停：连接已失效，请重新连接账号。重连后会继续未完成的写回，操作不会丢掉。";
+    statusLine = "写回已暂停：连接已失效，请重新连接账号。";
   } else if (runtime.queuePaused || meta.paused) {
-    statusLine =
-      "写回已暂停：连接已失效，请重新连接账号。重连后会继续未完成的写回，操作不会丢掉。";
+    statusLine = "写回已暂停：连接已失效，请重新连接账号。";
   } else if (!snapshot) {
-    statusLine = `已开启，但还没记下当前喜欢：${
-      meta.snapshotError || "请先连接账号，否则无法记下起点，也不会写回"
-    }`;
+    statusLine = writebackBaselinePendingLine(meta.snapshotError);
   } else if (runtime.deferReason === "busy") {
-    statusLine = "这次没写上：正在同步其它任务，稍后会再试；也可点上方「立即同步」。不要因此关掉开关。";
+    statusLine = "这次没写上，稍后会自动重试。";
   } else if (runtime.deferReason === "stopped") {
-    statusLine = "写回已停止：当前目标暂时无法完成这项操作。可关闭这一项。";
+    statusLine = WRITEBACK_PRO_STOPPED_LINE;
   } else if (runtime.deferReason === "retry" || runtime.queueSize > 0) {
     statusLine = "刚才有改动没写上，正在稍后重试";
   } else if (meta.lastResultOk === false && meta.lastError) {
     statusLine = `写回失败：${meta.lastError}`;
   } else {
     statusLine =
-      `已记下当前喜欢（${new Date(snapshot.ts).toLocaleString()}）· 即时写回可用` +
-      // 起点是在 Loved 被截断时记下的：后续完整拉取会表现为「分批补齐历史」，先讲清楚。
-      (snapshot.truncated ? " · 起点不完整（记录时喜欢列表已截断），可能分批补齐历史" : "");
+      `已开启，从 ${new Date(snapshot.ts).toLocaleString()} 开始记录。` +
+      (snapshot.truncated ? " 喜欢列表当时没读全，之后会分批补上。" : "");
   }
   return {
     playlistSongsChangeSupported: supported,
