@@ -121,7 +121,7 @@ function writebackBaselinePendingLine(snapshotError?: string): string {
   if (isWritebackConnectSnapshotError(snapshotError)) {
     return "已开启，但还没记下当前喜欢，请先连接账号。";
   }
-  const err = String(snapshotError || "").trim();
+  const err = String(snapshotError || "").trim().replace(/[。．.]+$/, "");
   return `已开启，但还没记下当前喜欢：${err}。`;
 }
 

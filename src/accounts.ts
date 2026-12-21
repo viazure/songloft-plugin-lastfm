@@ -56,7 +56,7 @@ export function shouldAdvanceStatsFallback(opts: {
   if (opts.mode !== "fallback") return false;
   const s = opts.reason || "";
   if (/未配置|未连接|不支持|此项不可用/i.test(s)) return true;
-  if (opts.account === "lastfm" && /error\s*33\b|暂时无法完成这项操作|Subscribers Only|Last\.?fm\s+Pro/i.test(s)) {
+  if (opts.account === "lastfm" && /error\s*33\b|暂时无法完成这项操作|现在不能完成这项操作|Subscribers Only|Last\.?fm\s+Pro/i.test(s)) {
     return true;
   }
   return false;

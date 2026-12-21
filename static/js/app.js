@@ -1958,9 +1958,10 @@ if ($("btnSaveWriteback")) $("btnSaveWriteback").onclick = async () => {
           ? "已重新记下当前喜欢。关闭期间的改动不会补写到" + writebackTargetsLabel() + "。"
           : "已记下当前喜欢。之后「收藏」的改动会写回 " + writebackTargetsLabel() + "。";
       } else if (res.snapshotError) {
-        flash = res.snapshotError
-          ? "写回已打开，但还没记下当前喜欢：" + res.snapshotError + "。"
-          : "写回已打开，但还没记下当前喜欢。";
+        flash =
+          "写回已打开，但还没记下当前喜欢：" +
+          String(res.snapshotError).trim().replace(/[。．.]+$/, "") +
+          "。";
         cls = "warn";
       }
     }

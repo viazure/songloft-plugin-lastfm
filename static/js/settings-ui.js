@@ -298,7 +298,7 @@
   /** Match friendly or raw Last.fm Pro / error 33 copy (no upgrade guidance). */
   function isProCapabilityMessage(raw) {
     const s = String(raw || "");
-    return /暂时无法完成这项操作|error\s*33\b|Subscribers Only|Last\.?fm\s+Pro/i.test(s);
+    return /暂时无法完成这项操作|现在不能完成这项操作|error\s*33\b|Subscribers Only|Last\.?fm\s+Pro/i.test(s);
   }
 
   function isWritebackConnectSnapshotError(err) {
@@ -313,7 +313,7 @@
     if (isWritebackConnectSnapshotError(snapshotError)) {
       return "已开启，但还没记下当前喜欢，请先连接账号。";
     }
-    const err = String(snapshotError || "").trim();
+    const err = String(snapshotError || "").trim().replace(/[。．.]+$/, "");
     return "已开启，但还没记下当前喜欢：" + err + "。";
   }
 

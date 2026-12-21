@@ -274,6 +274,40 @@ describe("writeback status", () => {
     expect(view.line).not.toMatch(/稍后重试/);
     expect(view.proRequired).toBe(true);
   });
+
+  it("recognizes both the old and new Pro / error 33 friendly wording", () => {
+    const { isProCapabilityMessage } = LastfmSettingsUi;
+    expect(isProCapabilityMessage("Last.fm 现在不能完成这项操作")).toBe(true);
+    expect(isProCapabilityMessage("Last.fm 暂时无法完成这项操作")).toBe(true);
+    expect(isProCapabilityMessage("网络错误，请检查网络后重试")).toBe(false);
+  });
+
+  it("treats a stored Pro failure with the new wording as stopped after restart", () => {
+    const base = {
+      supported: true,
+      enabled: true,
+      baselineAt: new Date(2026, 10, 13, 7, 44).getTime(),
+      lastResultOk: false,
+    };
+    for (const lastError of ["Last.fm 现在不能完成这项操作", "Last.fm 暂时无法完成这项操作"]) {
+      const view = formatWritebackStatus({ ...base, lastError });
+      expect(view.proRequired).toBe(true);
+      expect(view.line).toContain("写回已停止");
+    }
+  });
+
+  it("does not double the period when the baseline error already ends with one", () => {
+    const view = formatWritebackStatus({
+      supported: true,
+      enabled: true,
+      baselineAt: null,
+      snapshotError: "没能记下当前喜欢，暂时无法写回。可以稍后再试、改写回目标，或先关闭写回。",
+    });
+    expect(view.line).toBe(
+      "已开启，但还没记下当前喜欢：没能记下当前喜欢，暂时无法写回。可以稍后再试、改写回目标，或先关闭写回。"
+    );
+    expect(view.line).not.toContain("。。");
+  });
 });
 
 describe("schedule next line", () => {

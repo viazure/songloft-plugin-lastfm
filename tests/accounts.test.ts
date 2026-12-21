@@ -48,6 +48,13 @@ describe("stats source routing", () => {
       shouldAdvanceStatsFallback({
         mode: "fallback",
         account: "lastfm",
+        reason: "Last.fm 现在不能完成这项操作",
+      })
+    ).toBe(true);
+    expect(
+      shouldAdvanceStatsFallback({
+        mode: "fallback",
+        account: "lastfm",
         reason: "网络错误，请检查网络后重试",
       })
     ).toBe(false);
