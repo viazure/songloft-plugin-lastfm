@@ -159,13 +159,23 @@ function renderScrobbles(records) {
         apiPost("/api/scrobbles/retry", { key: key, id: key })
           .then((res) => {
             if (!res.ok) throw new Error(res.error || "补推失败");
-            return loadScrobbles().then(() => res);
+            return Promise.all([
+              loadScrobbles().catch(() => {}),
+              loadLog().catch(() => {}),
+            ]).then(() => res);
           })
           .then((res) => {
             if (res.success) setFlash("补推成功", "ok");
             else setFlash("仍未成功：" + friendlyLogMessage(res.reason || "请稍后再试"), "warn");
           })
-          .catch((e) => setFlash("补推失败: " + friendlyLogMessage(e.message), "err"));
+          .catch((e) => {
+            Promise.all([
+              loadScrobbles().catch(() => {}),
+              loadLog().catch(() => {}),
+            ]).finally(() => {
+              setFlash("补推失败: " + friendlyLogMessage(e.message), "err");
+            });
+          });
       };
     });
   }
@@ -1080,6 +1090,14 @@ async function loadScrobbles() {
   return res;
 }
 
+async function loadLog() {
+  const log = await apiGet("/api/log");
+  $("logBox").textContent = (log.log || []).map((e) => {
+    const t = formatDateTime(e.ts, true);
+    return `[${t}] ${e.level}: ${friendlyLogMessage(e.message)}`;
+  }).reverse().join("\n") || "(empty)";
+}
+
 function connectionState(status) {
   const s = status || {};
   if (s.authorized) return "connected";
@@ -1330,6 +1348,7 @@ function applyConnectionUI(st, settings) {
   applyScrobbleFilterDisabled(!connected);
   if ($("filterLoginHint")) $("filterLoginHint").classList.toggle("hidden", connected);
   if ($("section-scrobble-filter")) $("section-scrobble-filter").removeAttribute("aria-busy");
+  renderLibrarySourceSummary();
   $("minDurationSec").disabled = !connected;
   $("delayPercent").disabled = !connected;
   $("delayMaxSec").disabled = !connected;
@@ -1434,11 +1453,7 @@ async function refresh(opts) {
 
   if (options.flash) setFlash(options.flash, options.flashCls || "muted");
 
-  const log = await apiGet("/api/log");
-  $("logBox").textContent = (log.log || []).map((e) => {
-    const t = formatDateTime(e.ts, true);
-    return `[${t}] ${e.level}: ${friendlyLogMessage(e.message)}`;
-  }).reverse().join("\n") || "(empty)";
+  await loadLog();
 
   try {
     await loadScrobbles();
@@ -1559,14 +1574,24 @@ if ($("btnRetryAllScrobbles")) {
     apiPost("/api/scrobbles/retry-all", {})
       .then((res) => {
         if (!res.ok) throw new Error(res.error || "补推失败");
-        return loadScrobbles().then(() => res);
+        return Promise.all([
+          loadScrobbles().catch(() => {}),
+          loadLog().catch(() => {}),
+        ]).then(() => res);
       })
       .then((res) => {
         const okN = res.succeeded != null ? res.succeeded : 0;
         const left = res.remaining != null ? res.remaining : 0;
         setFlash("补推成功 " + okN + " 条，队列剩余 " + left + " 条", okN > 0 || left === 0 ? "ok" : "warn");
       })
-      .catch((e) => setFlash("全部补推失败: " + friendlyLogMessage(e.message), "err"));
+      .catch((e) => {
+        Promise.all([
+          loadScrobbles().catch(() => {}),
+          loadLog().catch(() => {}),
+        ]).finally(() => {
+          setFlash("全部补推失败: " + friendlyLogMessage(e.message), "err");
+        });
+      });
   };
 }
 if ($("btnReload2")) {

@@ -478,3 +478,47 @@ describe("settings page startup", () => {
     expect(missing).toEqual([]);
   });
 });
+
+describe("settings page log refresh after scrobble retry", () => {
+  const appPath = resolve(process.cwd(), "static/js/app.js");
+
+  it("defines loadLog and uses it inside refresh()", () => {
+    const app = readFileSync(appPath, "utf8");
+    expect(app).toMatch(/async function loadLog\s*\(/);
+    const refreshBody = app.match(/async function refresh\([\s\S]*?^async function saveAuth/m)?.[0];
+    expect(refreshBody).toBeDefined();
+    expect(refreshBody!).toMatch(/await loadLog\(\)/);
+    expect(refreshBody!).not.toMatch(/await apiGet\("\/api\/log"\)/);
+  });
+
+  it("refreshes scrobbles and log after single retry and retry-all", () => {
+    const app = readFileSync(appPath, "utf8");
+    const singleRetry = app.match(
+      /apiPost\("\/api\/scrobbles\/retry"[\s\S]*?setFlash\("补推失败: "/
+    )?.[0];
+    expect(singleRetry).toBeDefined();
+    expect(singleRetry!).toMatch(/loadScrobbles\(\)/);
+    expect(singleRetry!).toMatch(/loadLog\(\)/);
+    expect(singleRetry!).toMatch(/Promise\.all\(\[/);
+
+    const retryAllBlock = app.match(
+      /if \(\$\("btnRetryAllScrobbles"\)\)[\s\S]*?if \(\$\("btnReload2"\)\)/
+    )?.[0];
+    expect(retryAllBlock).toBeDefined();
+    expect(retryAllBlock!).toMatch(/loadScrobbles\(\)/);
+    expect(retryAllBlock!).toMatch(/loadLog\(\)/);
+    expect(retryAllBlock!).toMatch(/Promise\.all\(\[/);
+  });
+});
+
+describe("library source summary after connection UI", () => {
+  it("re-renders summary after clearing section-scrobble-filter aria-busy", () => {
+    const app = readFileSync(resolve(process.cwd(), "static/js/app.js"), "utf8");
+    const body = app.match(/function applyConnectionUI\([\s\S]*?^function applyScrobbleFields/m)?.[0];
+    expect(body).toBeDefined();
+    const busyIdx = body!.indexOf('removeAttribute("aria-busy")');
+    const summaryIdx = body!.indexOf("renderLibrarySourceSummary()");
+    expect(busyIdx).toBeGreaterThan(-1);
+    expect(summaryIdx).toBeGreaterThan(busyIdx);
+  });
+});
