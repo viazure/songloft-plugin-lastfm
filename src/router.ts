@@ -68,8 +68,10 @@ import {
   sourcesFromLegacyOnlyMiot,
 } from "./source-filter";
 import {
+  applyPluginDisplayNamesToLibrarySources,
   detectLibrarySourcesFromHost,
   fetchInstalledPluginIcons,
+  fetchInstalledPluginNames,
   legacyFlagsFromLibrarySources,
   librarySourcesForPersistence,
   normalizeLibrarySourcesForStore,
@@ -201,6 +203,7 @@ router.post("/api/library-sources/detect", async (req) => {
 
 router.get("/api/settings", async () => {
   const settings = await loadSettings();
+  const pluginNames = await fetchInstalledPluginNames();
   const schedule = lovedScheduler.getState();
   const writeback = await buildWritebackStatusPayload(settings);
   return jsonResponse({
@@ -215,7 +218,10 @@ router.get("/api/settings", async () => {
     skipNetworkWithoutMeta: settings.skipNetworkWithoutMeta !== false,
     skipNetworkVideo: settings.skipNetworkVideo !== false,
     librarySourceFilterActive: settings.librarySourceFilterActive === true,
-    librarySources: settings.librarySources,
+    librarySources: applyPluginDisplayNamesToLibrarySources(
+      settings.librarySources ?? [],
+      pluginNames
+    ),
     scrobbleSources: settings.scrobbleSources,
     enabled: settings.enabled,
     needsReconnect: settings.needsReconnect === true,

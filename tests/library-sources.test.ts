@@ -1,6 +1,9 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   aggregateLibrarySourcesFromSongs,
+  applyPluginDisplayNamesToLibrarySources,
   defaultEnabledOnFirstDetect,
   detectedRowsFromCounts,
   entriesFromFirstDetect,
@@ -10,8 +13,10 @@ import {
   normalizeLibrarySourcesForStore,
   parseInstalledPluginEntryPaths,
   parseInstalledPluginIcons,
+  parseInstalledPluginNames,
   isSafePluginIconFilename,
   librarySourceLabel,
+  resolveLibrarySourceDisplayLabel,
 } from "../src/library-sources";
 import { UNTAGGED_NETWORK_SOURCE_ID } from "../src/source-filter";
 
@@ -214,5 +219,84 @@ describe("normalizeLibrarySourcesForStore labels", () => {
     expect(rows[0].label).toBe(librarySourceLabel("daily-recommendation"));
     expect(rows[0].label).toBe("网易云音乐");
     expect(rows[1].label).toBe("我的插件");
+  });
+
+  it("replaces stale bili label with current fallback on normalize", () => {
+    const rows = normalizeLibrarySourcesForStore([
+      { id: "bili", enabled: true, label: "哔哩哔哩", count: 1 },
+    ]);
+    expect(rows[0].label).toBe("哔哩音乐");
+    const displayed = applyPluginDisplayNamesToLibrarySources(rows, { bili: "哔哩音乐" });
+    expect(displayed[0].label).toBe("哔哩音乐");
+  });
+});
+
+describe("parseInstalledPluginNames", () => {
+  it("maps safe entry_path to trimmed name and drops invalid rows", () => {
+    expect(
+      parseInstalledPluginNames({
+        plugins: [
+          { entry_path: "bili", name: "  哔哩音乐  " },
+          { entry_path: "podcast", name: "播客" },
+          { entry_path: "bad/../path", name: "Evil" },
+          { entry_path: "empty-name", name: "   " },
+          { entry_path: "no-name-plugin" },
+        ],
+      })
+    ).toEqual({
+      bili: "哔哩音乐",
+      podcast: "播客",
+    });
+  });
+});
+
+describe("applyPluginDisplayNamesToLibrarySources", () => {
+  const pluginNames = {
+    bili: "哔哩音乐",
+    "daily-recommendation": "网易云音乐",
+    podcast: "播客",
+  };
+
+  it("uses plugin names for installed sources", () => {
+    const rows = applyPluginDisplayNamesToLibrarySources(
+      [
+        { id: "bili", enabled: false },
+        { id: "daily-recommendation", enabled: true },
+        { id: "podcast", enabled: false },
+      ],
+      pluginNames
+    );
+    expect(rows.map((r) => r.label)).toEqual(["哔哩音乐", "网易云音乐", "播客"]);
+  });
+
+  it("keeps fixed labels for local and untagged network", () => {
+    const rows = applyPluginDisplayNamesToLibrarySources(
+      [
+        { id: "local", enabled: true, label: "不应覆盖" },
+        { id: UNTAGGED_NETWORK_SOURCE_ID, enabled: false, label: "不应覆盖" },
+      ],
+      { local: "假本地", [UNTAGGED_NETWORK_SOURCE_ID]: "假网络" }
+    );
+    expect(rows[0].label).toBe("本地");
+    expect(rows[1].label).toBe("未标明来源的网络歌曲");
+  });
+
+  it("falls back to lookup table when plugin missing or unnamed", () => {
+    expect(resolveLibrarySourceDisplayLabel("bili", {}, undefined)).toBe("哔哩音乐");
+    expect(resolveLibrarySourceDisplayLabel("bili", { bili: "  " }, undefined)).toBe(
+      "哔哩音乐"
+    );
+    expect(
+      resolveLibrarySourceDisplayLabel("custom-src", {}, "自定义名")
+    ).toBe("自定义名");
+    expect(resolveLibrarySourceDisplayLabel("custom-src", {}, undefined)).toBe("custom-src");
+  });
+});
+
+describe("library sources dialog centering", () => {
+  it("#dialogLibrarySources rule includes margin: auto for showModal centering", () => {
+    const html = readFileSync(resolve(process.cwd(), "static/index.html"), "utf8");
+    const block = html.split("#dialogLibrarySources {")[1].split("}")[0];
+    expect(block).toMatch(/margin:\s*auto/);
   });
 });

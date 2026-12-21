@@ -15,8 +15,13 @@ export const LIBRARY_SOURCE_LABELS: Record<string, string> = {
   "daily-recommendation": "网易云音乐",
   podcast: "播客",
   "bbc-learning-english": "BBC Learning English",
-  bili: "哔哩哔哩",
+  bili: "哔哩音乐",
 };
+
+const PLUGIN_DISPLAY_NAME_EXEMPT = new Set<string>([
+  LOCAL_SOURCE_ID,
+  UNTAGGED_NETWORK_SOURCE_ID,
+]);
 
 /** 无法判断是否音乐、首次检测默认不勾（更安全）。 */
 export const AMBIGUOUS_LIBRARY_SOURCE_IDS = new Set(["bili", "bbc-learning-english"]);
@@ -57,6 +62,51 @@ export function normalizeLibrarySourceId(
 
 export function librarySourceLabel(id: string): string {
   return LIBRARY_SOURCE_LABELS[id] || id;
+}
+
+/** 解析宿主 jsplugins 列表：entryPath → 插件 name（trim，空名与非法 entryPath 丢弃）。 */
+export function parseInstalledPluginNames(body: unknown): Record<string, string> {
+  const names: Record<string, string> = {};
+
+  const addFromItem = (item: unknown) => {
+    if (!item || typeof item !== "object") return;
+    const o = item as Record<string, unknown>;
+    const ep = entryPathFromPluginItem(o);
+    if (!isSafePluginEntryPath(ep)) return;
+    const name = typeof o.name === "string" ? o.name.trim() : "";
+    if (!name) return;
+    names[ep] = name;
+  };
+
+  forEachPluginListItem(body, addFromItem);
+  return names;
+}
+
+/** 界面展示名：优先已安装插件 name；local / 未标明网络歌曲固定用对照表；否则对照表或已存 label。 */
+export function resolveLibrarySourceDisplayLabel(
+  id: string,
+  pluginNames: Record<string, string>,
+  fallbackLabel?: string
+): string {
+  if (PLUGIN_DISPLAY_NAME_EXEMPT.has(id)) return librarySourceLabel(id);
+  const fromPlugin = pluginNames[id];
+  if (typeof fromPlugin === "string") {
+    const trimmed = fromPlugin.trim();
+    if (trimmed) return trimmed;
+  }
+  if (id in LIBRARY_SOURCE_LABELS) return librarySourceLabel(id);
+  if (typeof fallbackLabel === "string" && fallbackLabel.trim()) return fallbackLabel.trim();
+  return id;
+}
+
+export function applyPluginDisplayNamesToLibrarySources(
+  entries: LibrarySourceListEntry[],
+  pluginNames: Record<string, string>
+): LibrarySourceListEntry[] {
+  return entries.map((e) => ({
+    ...e,
+    label: resolveLibrarySourceDisplayLabel(e.id, pluginNames, e.label),
+  }));
 }
 
 export function isAmbiguousLibrarySource(id: string): boolean {
@@ -408,6 +458,12 @@ export async function fetchInstalledPluginIcons(): Promise<Record<string, string
   return parseInstalledPluginIcons(body);
 }
 
+export async function fetchInstalledPluginNames(): Promise<Record<string, string>> {
+  const body = await fetchJspluginsJson();
+  if (body == null) return {};
+  return parseInstalledPluginNames(body);
+}
+
 export async function detectLibrarySourcesFromHost(
   current: LibrarySourceListEntry[],
   legacy: LegacyScrobbleContentFlags
@@ -417,20 +473,31 @@ export async function detectLibrarySourcesFromHost(
   newCount: number;
   total: number;
 }> {
-  const [counts, installed] = await Promise.all([
+  const [counts, jspluginsBody] = await Promise.all([
     scanLibrarySourceCounts((limit, offset) => songloft.songs.list({ limit, offset })),
-    fetchInstalledPluginEntryPaths(),
+    fetchJspluginsJson(),
   ]);
+  const installed =
+    jspluginsBody != null ? new Set(parseInstalledPluginEntryPaths(jspluginsBody)) : null;
+  const pluginNames =
+    jspluginsBody != null ? parseInstalledPluginNames(jspluginsBody) : {};
   const detected = detectedRowsFromCounts(counts, installed);
   const isFirst = current.length === 0;
+  const withDisplayNames = (entries: LibrarySourceListEntry[]) =>
+    applyPluginDisplayNamesToLibrarySources(entries, pluginNames);
   if (isFirst) {
     return {
-      entries: entriesFromFirstDetect(detected, legacy),
+      entries: withDisplayNames(entriesFromFirstDetect(detected, legacy)),
       isFirst: true,
       newCount: 0,
       total: detected.length,
     };
   }
   const { entries, newCount } = mergeLibrarySourcesOnRedetect(current, detected);
-  return { entries, isFirst: false, newCount, total: detected.length };
+  return {
+    entries: withDisplayNames(entries),
+    isFirst: false,
+    newCount,
+    total: detected.length,
+  };
 }
