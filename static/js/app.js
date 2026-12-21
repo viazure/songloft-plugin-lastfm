@@ -507,16 +507,21 @@ function saveLibrarySourceDialog() {
 function renderDetectButton() {
   const btn = $("btnDetectSources");
   if (!btn) return;
+  let label;
   if (librarySourceDetecting) {
-    btn.textContent = "正在检测…";
+    label = "正在检测…";
     btn.disabled = true;
   } else if (!librarySourceHasList || librarySourceDraft.length === 0) {
-    btn.textContent = "检测曲库来源";
+    label = "检测曲库来源";
     btn.disabled = false;
   } else {
-    btn.textContent = "再次检测";
+    label = "再次检测";
     btn.disabled = false;
   }
+  btn.setAttribute("aria-label", label);
+  btn.setAttribute("title", label);
+  const hidden = btn.querySelector(".visually-hidden");
+  if (hidden) hidden.textContent = label;
 }
 
 function setDetectMessage(msg) {

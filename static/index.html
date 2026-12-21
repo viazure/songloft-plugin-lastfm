@@ -72,12 +72,18 @@
     }
     .page-title h1 { font-size: 1.3rem; margin: 0; letter-spacing: -0.01em; }
     .page-title-ico {
-      flex: none; width: 28px; height: 28px; border-radius: 8px;
-      display: grid; place-items: center;
-      background: color-mix(in srgb, var(--lastfm-primary) 14%, var(--card));
-      color: var(--lastfm-primary);
+      flex: none;
+      width: 28px;
+      height: 28px;
+      display: block;
+      line-height: 0;
     }
-    .page-title-ico svg { display: block; width: 16px; height: 16px; }
+    .page-title-ico img {
+      display: block;
+      width: 28px;
+      height: 28px;
+      object-fit: contain;
+    }
     h2 { font-size: 1.05rem; margin: 0; font-weight: 650; }
     .card-head {
       display: flex; align-items: flex-start; gap: 10px;
@@ -350,13 +356,44 @@
       font-weight: 650;
       line-height: 1.3;
     }
-    #btnDetectSources {
+    button.library-src-icon-btn#btnDetectSources,
+    button.library-src-icon-btn#btnEditSources {
       flex: none;
-      max-width: 100%;
-      padding: 10px 14px;
-      min-height: 44px;
-      font-size: .88rem;
-      font-weight: 650;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 32px;
+      height: 32px;
+      min-height: 32px;
+      padding: 0;
+      margin: 0;
+      border: 0;
+      border-radius: 4px;
+      background: transparent;
+      box-shadow: none;
+      color: var(--muted);
+      font: inherit;
+      font-weight: inherit;
+      cursor: pointer;
+    }
+    button.library-src-icon-btn#btnDetectSources:hover:not(:disabled),
+    button.library-src-icon-btn#btnEditSources:hover:not(:disabled) {
+      background: var(--hover);
+      color: var(--text);
+      border: 0;
+      box-shadow: none;
+    }
+    button.library-src-icon-btn#btnDetectSources:disabled,
+    button.library-src-icon-btn#btnEditSources:disabled {
+      opacity: .45;
+      cursor: not-allowed;
+    }
+    button.library-src-icon-btn#btnDetectSources svg,
+    button.library-src-icon-btn#btnEditSources svg {
+      display: block;
+      width: 18px;
+      height: 18px;
+      flex: none;
     }
     .source-empty-title { font-weight: 650; font-size: .95rem; margin: 4px 0 0; }
     .source-empty-sub { margin: 4px 0 0; font-size: .92rem; }
@@ -432,12 +469,6 @@
       clip: rect(0, 0, 0, 0);
       white-space: nowrap;
       border: 0;
-    }
-    #btnEditSources {
-      flex: none;
-      padding: 8px 14px;
-      min-height: 44px;
-      box-shadow: none;
     }
     #dialogLibrarySources {
       margin: auto;
@@ -534,11 +565,6 @@
     .detect-result { margin: 0 0 8px; font-size: .92rem; line-height: 1.45; }
     .detect-result:empty { display: none; }
     .skip-video-block { margin-top: 4px; }
-    .skip-video-hint {
-      margin: 2px 0 0 30px;
-      font-size: .82rem;
-      line-height: 1.45;
-    }
     .filter-row {
       display: flex; align-items: center; gap: 10px;
       padding: 10px 4px; min-height: 44px; box-sizing: border-box;
@@ -661,8 +687,8 @@
 </head>
 <body>
   <div class="page-title">
-    <span class="page-title-ico" aria-hidden="true">
-      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path d="M10.584 17.21l-.88-2.392s-1.43 1.594-3.573 1.594c-1.897 0-3.244-1.649-3.244-4.288 0-3.382 1.704-4.591 3.381-4.591 2.42 0 3.189 1.567 3.849 3.574l.88 2.749c.88 2.666 2.529 4.81 7.285 4.81 3.409 0 5.718-1.044 5.718-3.793 0-2.227-1.265-3.381-3.63-3.931l-1.758-.385c-1.21-.275-1.567-.77-1.567-1.595 0-.934.742-1.484 1.952-1.484 1.32 0 2.034.495 2.144 1.677l2.749-.33c-.22-2.474-1.924-3.492-4.729-3.492-2.474 0-4.893.935-4.893 3.932 0 1.87.907 3.051 3.189 3.601l1.87.44c1.402.33 1.869.907 1.869 1.704 0 1.017-.99 1.43-2.86 1.43-2.776 0-3.93-1.457-4.59-3.464l-.907-2.75c-1.155-3.573-2.997-4.893-6.653-4.893C2.144 5.333 0 7.89 0 12.233c0 4.18 2.144 6.434 5.993 6.434 3.106 0 4.591-1.457 4.591-1.457z"/></svg>
+    <span class="page-title-ico">
+      <img src="static/icon.png" alt="" aria-hidden="true" />
     </span>
     <h1>Last.fm</h1>
   </div>
@@ -777,15 +803,13 @@
       <label for="enabled">启用播放记录 <span id="enabledHint" class="muted"></span></label>
     </div>
     <div class="filter-block" id="section-scrobble-filter" aria-busy="true">
-      <div class="filter-head">记录过滤</div>
-      <p class="muted filter-and">来源和播放方式都勾上才会记。</p>
       <p class="muted filter-login-hint hidden" id="filterLoginHint">先连接账号</p>
 
       <div class="grid2 filter-grid">
         <div class="filter-column">
           <div class="filter-column-head">
             <span class="filter-column-title" id="sourceFieldsetLabel">记录哪些曲库来源</span>
-            <button type="button" class="secondary" id="btnDetectSources">检测曲库来源</button>
+            <button type="button" class="library-src-icon-btn" id="btnDetectSources" aria-label="检测曲库来源" title="检测曲库来源"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg><span class="visually-hidden">检测曲库来源</span></button>
           </div>
           <p class="detect-result muted hidden" id="detectResult" role="status"></p>
           <fieldset class="filter-group" id="sourceFieldset" aria-labelledby="sourceFieldsetLabel">
@@ -800,7 +824,7 @@
                   <p id="sourceNoneEnabled" class="source-none-enabled muted hidden">没有勾选的来源</p>
                   <div id="sourceIconStrip" class="source-icon-strip" role="list" aria-label="已勾选的曲库来源"></div>
                 </div>
-                <button type="button" class="secondary" id="btnEditSources">编辑</button>
+                <button type="button" class="library-src-icon-btn" id="btnEditSources" aria-label="编辑" title="编辑"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg><span class="visually-hidden">编辑</span></button>
               </div>
             </div>
             <div class="skip-video-block">
@@ -808,7 +832,6 @@
                 <input id="skipNetworkVideo" type="checkbox" checked disabled />
                 <span class="filter-text"><span class="filter-label">跳过标记为视频的内容</span></span>
               </label>
-              <p class="muted skip-video-hint">只排除曲库标成视频的条目，不能用来区分哔哩或 BBC。</p>
             </div>
           </fieldset>
         </div>

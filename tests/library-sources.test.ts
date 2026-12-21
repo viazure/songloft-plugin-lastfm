@@ -300,3 +300,49 @@ describe("library sources dialog centering", () => {
     expect(block).toMatch(/margin:\s*auto/);
   });
 });
+
+describe("library sources settings page chrome", () => {
+  const htmlPath = resolve(process.cwd(), "static/index.html");
+  const appPath = resolve(process.cwd(), "static/js/app.js");
+
+  it("page .page-title-ico references icon.png, not a monochrome Last.fm SVG", () => {
+    const html = readFileSync(htmlPath, "utf8");
+    const titleBlock =
+      html.match(/<div class="page-title">[\s\S]*?<\/div>\s*\n\s*<div id="statusBar"/)?.[0] ??
+      "";
+    expect(titleBlock).toMatch(
+      /class="page-title-ico"[\s\S]*<img[^>]+src="static\/icon\.png"/
+    );
+    expect(titleBlock).not.toMatch(/<svg[^>]*fill="currentColor"/);
+  });
+
+  it("#btnDetectSources and #btnEditSources use inline SVG icons with aria-label and title", () => {
+    const html = readFileSync(htmlPath, "utf8");
+    const detect =
+      html.match(/<button[^>]*id="btnDetectSources"[^>]*>[\s\S]*?<\/button>/)?.[0] ?? "";
+    const edit =
+      html.match(/<button[^>]*id="btnEditSources"[^>]*>[\s\S]*?<\/button>/)?.[0] ?? "";
+    expect(detect).toMatch(/<svg[\s\S]*<\/svg>/);
+    expect(detect).toMatch(/aria-label="检测曲库来源"/);
+    expect(detect).toMatch(/title="检测曲库来源"/);
+    expect(edit).toMatch(/<svg[\s\S]*<\/svg>/);
+    expect(edit).toMatch(/aria-label="编辑"/);
+    expect(edit).toMatch(/title="编辑"/);
+  });
+
+  it("renderDetectButton syncs aria-label/title without btn.textContent", () => {
+    const js = readFileSync(appPath, "utf8");
+    const fn = js.match(/function renderDetectButton\(\)[\s\S]*?\n\}/)?.[0] ?? "";
+    expect(fn).toMatch(/setAttribute\("aria-label"/);
+    expect(fn).toMatch(/setAttribute\("title"/);
+    expect(fn).not.toMatch(/btn\.textContent\s*=/);
+  });
+
+  it("drops the 记录过滤 heading and the both-checked hint", () => {
+    const html = readFileSync(htmlPath, "utf8");
+    expect(html).not.toContain('<div class="filter-head">记录过滤</div>');
+    expect(html).not.toContain("来源和播放方式都勾上才会记。");
+    expect(html).toContain("记录哪些曲库来源");
+    expect(html).toContain("记录哪些播放方式");
+  });
+});
