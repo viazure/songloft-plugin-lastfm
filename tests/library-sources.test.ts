@@ -367,6 +367,32 @@ describe("library sources settings page chrome", () => {
     expect(fn).toMatch(/classList\.toggle\("hidden"/);
   });
 
+  it("spins detect refresh SVG while disabled, not the button, with reduced-motion override", () => {
+    const html = readFileSync(htmlPath, "utf8");
+    expect(html).toMatch(/@keyframes library-src-detect-refresh-spin/);
+    expect(html).toMatch(
+      /button\.library-src-icon-btn#btnDetectSources:disabled:not\(\.hidden\) svg[\s\S]*animation:\s*library-src-detect-refresh-spin/
+    );
+    expect(html).toMatch(
+      /button\.library-src-icon-btn#btnRedetectSources:disabled svg[\s\S]*animation:\s*library-src-detect-refresh-spin/
+    );
+    expect(html).toMatch(
+      /\.filter-grid \.filter-column-head #btnDetectSources:not\(\.hidden\)[\s\S]*?transform:\s*translateY\(-50%\)/
+    );
+    expect(html).toMatch(
+      /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?#btnDetectSources:disabled:not\(\.hidden\) svg[\s\S]*?animation:\s*none/
+    );
+    expect(html).toMatch(
+      /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?#btnRedetectSources:disabled svg[\s\S]*?animation:\s*none/
+    );
+    const js = readFileSync(appPath, "utf8");
+    const detectFn = js.match(/function renderDetectButton\(\)[\s\S]*?\n\}/)?.[0] ?? "";
+    const redetectFn = js.match(/function renderRedetectButton\(\)[\s\S]*?\n\}/)?.[0] ?? "";
+    expect(detectFn).toMatch(/btn\.disabled\s*=\s*true/);
+    expect(detectFn).toMatch(/librarySourceDetecting/);
+    expect(redetectFn).toMatch(/btn\.disabled\s*=\s*librarySourceDetecting/);
+  });
+
   it("runLibrarySourceDetect does not close the library source dialog", () => {
     const js = readFileSync(appPath, "utf8");
     const fn = js.match(/async function runLibrarySourceDetect\(\)[\s\S]*?\n\}/)?.[0] ?? "";
@@ -381,5 +407,70 @@ describe("library sources settings page chrome", () => {
     expect(html).not.toContain("来源和播放方式都勾上才会记。");
     expect(html).toContain("记录哪些曲库来源");
     expect(html).toContain("记录哪些播放方式");
+  });
+});
+
+describe("library sources before first detect / save", () => {
+  const htmlPath = resolve(process.cwd(), "static/index.html");
+  const appPath = resolve(process.cwd(), "static/js/app.js");
+
+  it("removes empty-state placeholder copy and #sourceEmpty", () => {
+    const html = readFileSync(htmlPath, "utf8");
+    expect(html).not.toContain("还没有来源名单。");
+    expect(html).not.toContain("还没检测并保存来源名单");
+    expect(html).not.toMatch(/id="sourceEmpty"/);
+  });
+
+  it("default local icon is display-only and does not mutate librarySourceDraft", () => {
+    const js = readFileSync(appPath, "utf8");
+    const fn = js.match(/function renderLibrarySourceSummary\(\)[\s\S]*?\n\}/)?.[0] ?? "";
+    expect(fn).toMatch(/librarySourceSummaryHasSavedList/);
+    expect(fn).toMatch(/legacyContentHint\.local/);
+    expect(fn).toMatch(/LIBRARY_LOCAL_SOURCE_ID/);
+    expect(fn).not.toMatch(/librarySourceDraft\.push/);
+    expect(fn).not.toMatch(/librarySourceHasList\s*=\s*true/);
+  });
+
+  it("saveScrobble includes librarySources only when a list is loaded in draft", () => {
+    const js = readFileSync(appPath, "utf8");
+    const fn = js.match(/async function saveScrobble\(\)[\s\S]*?\n\}/)?.[0] ?? "";
+    expect(fn).toMatch(/if \(librarySourceHasList && librarySourceDraft\.length > 0\)/);
+    expect(fn).toMatch(/body\.librarySources/);
+  });
+
+  it("runLibrarySourceDetect sends serialized draft (empty array before first detect)", () => {
+    const js = readFileSync(appPath, "utf8");
+    const fn = js.match(/async function runLibrarySourceDetect\(\)[\s\S]*?\n\}/)?.[0] ?? "";
+    expect(fn).toMatch(/const snapshot = cloneLibrarySources\(librarySourceDraft\)/);
+    expect(fn).toMatch(/librarySources:\s*serializeLibrarySourcesForApi\(snapshot\)/);
+  });
+
+  it("hides #btnEditSources until a saved list exists", () => {
+    const js = readFileSync(appPath, "utf8");
+    const fn = js.match(/function renderLibrarySourceSummary\(\)[\s\S]*?\n\}/)?.[0] ?? "";
+    expect(fn).toMatch(/btnEditSources/);
+    expect(fn).toMatch(/classList\.toggle\("hidden", !showList\)/);
+  });
+});
+
+describe("local library source icon", () => {
+  const appPath = resolve(process.cwd(), "static/js/app.js");
+
+  it("uses amber filled folder with music note, not stroke currentColor outline", () => {
+    const js = readFileSync(appPath, "utf8");
+    const fn = js.match(/function createLibrarySourceIconNode\(src\)[\s\S]*?\n\}/)?.[0] ?? "";
+    const localBlock =
+      fn.match(/if \(id === LIBRARY_LOCAL_SOURCE_ID\) \{[\s\S]*?\} else if \(id === LIBRARY_UNTAGGED/)?.[0] ??
+      "";
+    expect(localBlock).toMatch(/viewBox="0 0 24 24"/);
+    expect(localBlock).toMatch(/fill="#D99A12"/);
+    expect(localBlock).toMatch(/fill="#F6C343"/);
+    expect(localBlock).toMatch(/fill="#3A2A12"/);
+    expect(localBlock).toMatch(/M9\.82 19\.91/);
+    expect(localBlock).toMatch(/v1\.45H4\.25/);
+    expect(localBlock).not.toMatch(/stroke="currentColor"/);
+    const untaggedBlock =
+      fn.match(/} else if \(id === LIBRARY_UNTAGGED_NETWORK_ID\) \{[\s\S]*?\} else \{/)?.[0] ?? "";
+    expect(untaggedBlock).toMatch(/stroke="currentColor"/);
   });
 });

@@ -324,7 +324,7 @@ function createLibrarySourceIconNode(src) {
 
   if (id === LIBRARY_LOCAL_SOURCE_ID) {
     wrap.innerHTML =
-      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>';
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><path fill="#D99A12" d="M4.25 7.85h3.85l1.55 2.05H19.6v1.45H4.25V7.85z"/><path fill="#F6C343" d="M3.75 11.35h16.5c.41 0 .75.34.75.75v8.15c0 .97-.78 1.75-1.75 1.75H4.75c-.97 0-1.75-.78-1.75-1.75v-8.15c0-.41.34-.75.75-.75z"/><path fill="#3A2A12" d="M9.82 19.91Q9.82 19.58 9.95 19.29Q10.09 19 10.32 18.8Q10.56 18.59 10.86 18.47Q11.17 18.34 11.51 18.34Q11.78 18.34 11.99 18.41V12.45H12.59V12.61Q12.59 12.75 12.64 12.86Q12.69 12.97 12.81 13.1Q12.93 13.22 13.12 13.36Q13.31 13.51 13.61 13.71Q13.89 13.91 14.08 14.1Q14.27 14.29 14.38 14.49Q14.49 14.7 14.54 14.92Q14.58 15.14 14.58 15.4Q14.58 15.74 14.49 16.04Q14.4 16.34 14.24 16.62L13.78 16.47Q13.84 16.25 13.87 16.07Q13.89 15.89 13.89 15.7Q13.89 15.49 13.86 15.31Q13.82 15.14 13.74 14.98Q13.65 14.83 13.5 14.68Q13.35 14.54 13.12 14.37Q12.94 14.24 12.81 14.16Q12.68 14.08 12.59 13.99V19.2Q12.59 19.57 12.48 19.91Q12.37 20.24 12.16 20.5Q11.95 20.75 11.66 20.9Q11.37 21.05 11.03 21.05Q10.44 21.05 10.13 20.74Q9.82 20.44 9.82 19.91Z"/></svg>';
   } else if (id === LIBRARY_UNTAGGED_NETWORK_ID) {
     wrap.innerHTML =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>';
@@ -363,14 +363,20 @@ function updateLibrarySourceDialogActions() {
   if (closeBtn) closeBtn.disabled = busy;
 }
 
+function librarySourceSummaryHasSavedList() {
+  return librarySourceHasList && librarySourceDraft.length > 0;
+}
+
 function renderLibrarySourceSummary() {
   const loadingEl = $("sourceSummaryLoading");
   const summaryEl = $("sourceSummary");
   const strip = $("sourceIconStrip");
   const noneEl = $("sourceNoneEnabled");
+  const editBtn = $("btnEditSources");
   const busy =
     $("section-scrobble-filter") &&
     $("section-scrobble-filter").getAttribute("aria-busy") === "true";
+  const showList = librarySourceSummaryHasSavedList();
 
   if (!strip) return;
 
@@ -378,13 +384,23 @@ function renderLibrarySourceSummary() {
     if (loadingEl) loadingEl.classList.remove("hidden");
     if (summaryEl) summaryEl.classList.add("hidden");
     if (noneEl) noneEl.classList.add("hidden");
+    if (editBtn) editBtn.classList.add("hidden");
     return;
   }
   if (loadingEl) loadingEl.classList.add("hidden");
 
-  const enabled = librarySourceDraft.filter(function (s) {
-    return s.enabled;
-  });
+  if (editBtn) editBtn.classList.toggle("hidden", !showList);
+
+  let enabled;
+  if (showList) {
+    enabled = librarySourceDraft.filter(function (s) {
+      return s.enabled;
+    });
+  } else if (legacyContentHint.local) {
+    enabled = [{ id: LIBRARY_LOCAL_SOURCE_ID, label: "本地", enabled: true }];
+  } else {
+    enabled = [];
+  }
 
   if (summaryEl) summaryEl.classList.remove("hidden");
 
@@ -601,9 +617,7 @@ function detectResultMessageFromResponse(res) {
 }
 
 function updateLibrarySourceVisibility() {
-  const showList = librarySourceHasList && librarySourceDraft.length > 0;
-  if ($("sourceEmpty")) $("sourceEmpty").classList.toggle("hidden", showList);
-  if ($("sourceWithList")) $("sourceWithList").classList.toggle("hidden", !showList);
+  const showList = librarySourceSummaryHasSavedList();
   if (!showList && $("sourceList")) $("sourceList").innerHTML = "";
   renderLibrarySourceSummary();
   if (showList && isLibrarySourceDialogOpen()) {
